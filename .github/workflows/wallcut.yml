@@ -56,8 +56,11 @@ jobs:
           key: birefnet-general-v1
       - name: Install rembg
         run: |
+          # rembg's base install has no onnxruntime; without the [cpu] extra
+          # every cut fails on import and the script silently falls back to
+          # blur-only. Pinned to the version proven locally.
           python3 -m pip install --upgrade pip
-          python3 -m pip install "rembg==2.0.87" pillow
+          python3 -m pip install "rembg[cpu]==2.0.87" "onnxruntime==1.32.0" pillow
       - name: Cut shard ${{ matrix.shard }} of 8
         env:
           OUTDIR: ${{ runner.temp }}/wallcut-out

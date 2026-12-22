@@ -39,10 +39,9 @@ Item {
     // 0 = crisp, 1 = fully soft — used by the desktop-clock reveal
     property real focusBlur: 0
 
-    // Sized to sit behind the subject without spanning the whole screen;
-    // the stacked fallback uses the same size.
-    readonly property real rowFs: height * 0.34
-    readonly property real stackFs: height * 0.34
+    // Large but not edge-to-edge; the stacked fallback uses the same size.
+    readonly property real rowFs: height * 0.42
+    readonly property real stackFs: height * 0.42
     readonly property real fs: layout === "stack" ? stackFs : rowFs
     readonly property rect glyphRect: maskGlyphs.textRect
     readonly property size rowTextSize: Qt.size(rowMeasure.textRect.width, rowMeasure.textRect.height)
@@ -80,7 +79,7 @@ Item {
             text: g.hh + ":" + g.mm
             x: (g.width - width) / 2 + g.width * g.shiftX
             y: (g.height - height) / 2 + g.height * g.shiftY
-            font.family: "Montserrat"
+            font.family: "Inter Display"
             font.weight: Font.Black
             font.pixelSize: g.fs
             color: g.fill
@@ -98,7 +97,7 @@ Item {
             Text {
                 text: g.hh
                 height: g.fs * 0.88
-                font.family: "Montserrat"
+                font.family: "Inter Display"
                 font.weight: Font.Black
                 font.pixelSize: g.fs
                 lineHeight: g.fs * 0.88
@@ -110,7 +109,7 @@ Item {
             Text {
                 text: g.mm
                 height: g.fs * 0.88
-                font.family: "Montserrat"
+                font.family: "Inter Display"
                 font.weight: Font.Black
                 font.pixelSize: g.fs
                 lineHeight: g.fs * 0.88

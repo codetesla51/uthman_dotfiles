@@ -112,7 +112,9 @@ PY
 
     if [[ ! -f "$png" || ( "$FORCE" -eq 1 && -n "$REMBG" ) ]]; then
         tmp_png="$OUTDIR/.$name.tmp.png"
-        if [[ -n "$REMBG" ]] && "$REMBG" i -m "$MODEL" "$srcimg" "$tmp_png" >/dev/null 2>&1; then
+        # stderr stays visible: a silent rembg failure falls back to
+        # blur-only with no trace in the log (bit us in CI once already).
+        if [[ -n "$REMBG" ]] && "$REMBG" i -m "$MODEL" "$srcimg" "$tmp_png" >/dev/null; then
             cut="$tmp_png"
         else
             rm -f "$tmp_png"

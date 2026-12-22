@@ -1,16 +1,20 @@
 name: wallcut
 
 # Bulk-recut every wallpaper with the pinned cutout model so the laptop
-# only ever cuts the one image in front of it. Eight shards run in
-# parallel; each uploads its assets as a workflow artifact. Download all
-# shards from the run page and unzip them into ~/.cache/wallcut/ — the
-# sidecar model stamp then makes the local script skip them.
+# only ever cuts the one image in front of it. The wallpaper files come
+# from the wallpapers-v1 release archive: wallpapers/ is gitignored
+# locally and most entries are symlinks into ~/.cache/wallshelf, which
+# do not resolve on a runner. Eight shards run in parallel; each uploads
+# its assets as a workflow artifact. Download all shards from the run
+# page and unzip them into ~/.cache/wallcut/ — the sidecar model stamp
+# then makes the local script skip them. Refreshing the archive:
+# re-upload wallpapers.zip to the release and bump the cache key and
+# tag name below.
 
 on:
   workflow_dispatch:
   push:
     paths:
-      - "wallpapers/**"
       - ".config/quickshell/scripts/wallcut.sh"
       - ".github/workflows/wallcut.yml"
 
@@ -30,6 +34,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Cache the wallpaper archive
+        id: wallcache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/wallpapers.zip
+          key: wallpapers-v1
+      - name: Download the wallpaper archive
+        if: steps.wallcache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download wallpapers-v1 --pattern wallpapers.zip --dir ${{ runner.temp }}
+      - name: Unpack wallpapers
+        run: |
+          mkdir -p ${{ runner.temp }}/wallpapers-all
+          unzip -q ${{ runner.temp }}/wallpapers.zip -d ${{ runner.temp }}/wallpapers-all
       - name: Cache the cutout model
         uses: actions/cache@v4
         with:
@@ -42,7 +61,7 @@ jobs:
       - name: Cut shard ${{ matrix.shard }} of 8
         env:
           OUTDIR: ${{ runner.temp }}/wallcut-out
-          WALLDIR: ${{ github.workspace }}/wallpapers
+          WALLDIR: ${{ runner.temp }}/wallpapers-all
           MODEL: birefnet-general
           JOBS: "2"
           WALLCUT_SHARD: ${{ matrix.shard }}/8

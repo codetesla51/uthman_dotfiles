@@ -1,0 +1,56 @@
+name: wallcut
+
+# Bulk-recut every wallpaper with the pinned cutout model so the laptop
+# only ever cuts the one image in front of it. Eight shards run in
+# parallel; each uploads its assets as a workflow artifact. Download all
+# shards from the run page and unzip them into ~/.cache/wallcut/ — the
+# sidecar model stamp then makes the local script skip them.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "wallpapers/**"
+      - ".config/quickshell/scripts/wallcut.sh"
+      - ".github/workflows/wallcut.yml"
+
+concurrency:
+  group: wallcut-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cut:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    env:
+      OUTDIR: ${{ runner.temp }}/wallcut-out
+      WALLDIR: ${{ github.workspace }}/wallpapers
+      MODEL: birefnet-general-lite
+      JOBS: "2"
+      WALLCUT_SHARD: ${{ matrix.shard }}/8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Cache the cutout model
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/rembg/models/birefnet-general-lite
+          key: birefnet-general-lite-v1
+      - name: Install rembg
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install "rembg==2.0.87" pillow
+      - name: Cut shard ${{ matrix.shard }} of 8
+        run: bash .config/quickshell/scripts/wallcut.sh
+      - name: Upload shard assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: wallcut-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/wallcut-out
+          retention-days: 7
+          if-no-files-found: error

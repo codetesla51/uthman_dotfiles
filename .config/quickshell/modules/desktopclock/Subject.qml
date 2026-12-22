@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 
 // Subject — the cutout layer that sits above the clock.
 // Same size and crop as the wallpaper so the pixels line up.
@@ -112,6 +113,18 @@ Item {
         asynchronous: true
         cache: false
         source: root.loadSource
+        // The cutout casts a soft shadow onto the clock and wallpaper below
+        // it. That shadow at the crossing is what sells the layer order; a
+        // bare cutout reads as a sticker pasted over the digits.
+        layer.enabled: true
+        layer.effect: MultiEffect {
+            shadowEnabled: true
+            shadowBlur: 0.55
+            shadowOpacity: 0.42
+            shadowColor: "black"
+            shadowHorizontalOffset: root.width * 0.0025
+            shadowVerticalOffset: root.height * 0.013
+        }
         visible: root.source !== "" && root.loadSource !== ""
         onStatusChanged: {
             if (status === Image.Error)

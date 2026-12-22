@@ -12,9 +12,10 @@
 #   wallcut.sh ~/some/dir      different wallpaper directory
 #   wallcut.sh -f ~/wall.jpg   one wallpaper, re-cut it
 #
-# Env: JOBS=2 MODEL=u2netp OUTDIR=... WALLDIR=...
+# Env: JOBS=2 MODEL=birefnet-general-lite OUTDIR=... WALLDIR=... WALLCUT_SHARD=i/N
 #
-# rembg's default model is ~900 MB. This pins u2netp (~4.5 MB) on purpose.
+# rembg's default model is ~900 MB. This pins birefnet-general-lite
+# (~224 MB): u2netp's edges halo badly where the cutout crosses the digits.
 # If rembg is not on PATH, a venv at ~/.local/share/wallcut/venv is used.
 # Without rembg the script still writes the blur and a zero sidecar — the
 # clock keeps its glass, it just has no subject cutout.
@@ -23,7 +24,7 @@ set -uo pipefail
 
 WALLDIR="${WALLDIR:-$HOME/dotfiles/wallpapers}"
 OUTDIR="${OUTDIR:-$HOME/.cache/wallcut}"
-MODEL="${MODEL:-u2netp}"
+MODEL="${MODEL:-birefnet-general-lite}"
 JOBS="${JOBS:-2}"
 FORCE=0
 ONEFILE=""
@@ -60,7 +61,10 @@ gen() {
     meta="$OUTDIR/$name.json"
     blur="$OUTDIR/$name-blur.jpg"
 
-    if [[ "$FORCE" -eq 0 && -f "$blur" && -f "$meta" ]]; then
+    # Skip only assets cut by the current model at the current sidecar
+    # version. Anything older (the u2netp era) recuts once, here or in CI.
+    if [[ "$FORCE" -eq 0 && -f "$blur" && -f "$meta" ]] \
+        && grep -q "\"m\": \"$MODEL\"" "$meta" && grep -q '"v": 3' "$meta"; then
         echo "skip $name"
         return 0
     fi
@@ -93,8 +97,8 @@ src, blur = sys.argv[1:3]
 wall = Image.open(src).convert("RGB")
 if wall.width > 1920:
     wall = wall.resize((1920, round(wall.height * 1920 / wall.width)))
-blurred = wall.filter(ImageFilter.GaussianBlur(max(8, wall.width // 90)))
-blurred = ImageEnhance.Brightness(blurred).enhance(1.35)
+blurred = wall.filter(ImageFilter.GaussianBlur(max(10, wall.width // 64)))
+blurred = ImageEnhance.Brightness(blurred).enhance(1.06)
 tmp = blur + ".tmp.jpg"
 blurred.save(tmp, quality=88)
 os.replace(tmp, blur)
@@ -114,12 +118,12 @@ PY
             tmp_png=""
             # No subject: write a zero grid so the clock stays centered and
             # this wallpaper is not retried on every run.
-            python3 - "$meta" <<'PY'
+            python3 - "$meta" "$MODEL" <<'PY'
 import json, os, sys
-meta = sys.argv[1]
+meta, model = sys.argv[1:3]
 tmp = meta + ".tmp"
 with open(tmp, "w") as f:
-    json.dump({"v": 2, "gw": 32, "gh": 18, "grid": [0.0] * 576, "bbox": None}, f)
+    json.dump({"v": 3, "m": model, "gw": 96, "gh": 54, "grid": [0.0] * (96 * 54), "bbox": None}, f)
 os.replace(tmp, meta)
 PY
             [[ "$srcimg" != "$src" ]] && rm -f "$srcimg"
@@ -128,21 +132,49 @@ PY
         fi
     fi
 
-    if ! python3 - "$cut" "$meta" <<'PY'
+    # Feather fresh cutouts only. BiRefNet edges are already clean; a light
+    # blur (plus a small erode on very large images) removes any last fringe
+    # where the cutout crosses the glass digits. Existing PNGs are never
+    # re-feathered: repeating it on every meta rewrite would keep eating
+    # the edge.
+    if [[ "$cut" == "$tmp_png" ]]; then
+        if ! python3 - "$cut" <<'PY'
+import sys
+from PIL import Image, ImageFilter
+p = sys.argv[1]
+im = Image.open(p).convert("RGBA")
+a = im.getchannel("A")
+r = im.width // 2560
+if r > 1:
+    a = a.filter(ImageFilter.MinFilter(2 * r - 1))
+a = a.filter(ImageFilter.GaussianBlur(max(0.6, im.width / 1920.0)))
+red, green, blue, _ = im.split()
+Image.merge("RGBA", (red, green, blue, a)).save(p)
+PY
+        then
+            echo "FAIL $name"
+            rm -f "$tmp_png"
+            [[ "$srcimg" != "$src" ]] && rm -f "$srcimg"
+            return 1
+        fi
+    fi
+
+    if ! python3 - "$cut" "$meta" "$MODEL" <<'PY'
 import json, os, sys
 from PIL import Image
 
-# Sidecar: bbox for the fallback guard, and a coarse alpha grid (32x18) for
+# Sidecar: bbox for the fallback guard, and a fine alpha grid (96x54) for
 # true coverage of the clock area. Grid values are mean alpha per cell, 0..1.
-GW, GH = 32, 18
-cut, meta = sys.argv[1:3]
+# "m" stamps the model that cut this asset so stale cuts recut once.
+GW, GH = 96, 54
+cut, meta, model = sys.argv[1:4]
 im = Image.open(cut)
 alpha = im.getchannel("A")
 bbox = alpha.getbbox()
 w, h = im.size
 small = alpha.resize((GW, GH), Image.BILINEAR)
 grid = [round(v / 255.0, 3) for v in small.getdata()]
-sidecar = {"v": 2, "gw": GW, "gh": GH, "grid": grid}
+sidecar = {"v": 3, "m": model, "gw": GW, "gh": GH, "grid": grid}
 sidecar["bbox"] = [bbox[0] / w, bbox[1] / h, bbox[2] / w, bbox[3] / h] if bbox else None
 
 # Write to a temp name, then rename: the clock watcher must never parse a
@@ -179,15 +211,31 @@ if [[ -n "$ONEFILE" ]]; then
     exit 1
 fi
 
+# -L: the wallpaper picker leaves symlinks into ~/.cache/wallshelf here, and a
+# plain -type f silently skips those.
+mapfile -d '' FILES < <(find -L "$WALLDIR" -maxdepth 1 -type f \
+    \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.gif' \) -print0)
+
+# CI shards the bulk run across runners: WALLCUT_SHARD=i/N keeps only the
+# files whose index is i mod N. Unset runs everything (the laptop path,
+# one wallpaper at a time via set-wallpaper).
+if [[ -n "${WALLCUT_SHARD:-}" ]]; then
+    shard_i="${WALLCUT_SHARD%/*}"; shard_n="${WALLCUT_SHARD#*/}"
+    kept=()
+    idx=0
+    for f in "${FILES[@]}"; do
+        if (( idx % shard_n == shard_i )); then kept+=("$f"); fi
+        idx=$((idx + 1))
+    done
+    FILES=("${kept[@]}")
+fi
+
 count=0
-while IFS= read -r -d '' file; do
+for file in "${FILES[@]}"; do
     gen "$file" &
     count=$((count + 1))
     if (( count % JOBS == 0 )); then wait; fi
-# -L: the wallpaper picker leaves symlinks into ~/.cache/wallshelf here, and a
-# plain -type f silently skips those.
-done < <(find -L "$WALLDIR" -maxdepth 1 -type f \
-    \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.gif' \) -print0)
+done
 
 wait
 echo "done — $count wallpapers checked, assets in $OUTDIR"

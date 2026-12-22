@@ -39,9 +39,10 @@ Item {
     // 0 = crisp, 1 = fully soft — used by the desktop-clock reveal
     property real focusBlur: 0
 
-    // Bigger row type; the stacked fallback stays inside the safe area.
-    readonly property real rowFs: height * 0.50
-    readonly property real stackFs: height * 0.46
+    // Sized to sit behind the subject without spanning the whole screen;
+    // the stacked fallback uses the same size.
+    readonly property real rowFs: height * 0.34
+    readonly property real stackFs: height * 0.34
     readonly property real fs: layout === "stack" ? stackFs : rowFs
     readonly property rect glyphRect: maskGlyphs.textRect
     readonly property size rowTextSize: Qt.size(rowMeasure.textRect.width, rowMeasure.textRect.height)
@@ -277,9 +278,9 @@ Item {
             blurMax: 40
             blur: root.focusBlur
             shadowEnabled: true
-            shadowBlur: 0.8
-            shadowVerticalOffset: root.height * 0.012
-            shadowColor: Qt.rgba(root.background.r, root.background.g, root.background.b, 0.55)
+            shadowBlur: 0.9
+            shadowVerticalOffset: root.height * 0.018
+            shadowColor: Qt.rgba(root.background.r, root.background.g, root.background.b, 0.68)
         }
     }
 }

@@ -119,11 +119,11 @@ Item {
         layer.enabled: true
         layer.effect: MultiEffect {
             shadowEnabled: true
-            shadowBlur: 0.55
-            shadowOpacity: 0.42
+            shadowBlur: 0.8
+            shadowOpacity: 0.62
             shadowColor: "black"
-            shadowHorizontalOffset: root.width * 0.0025
-            shadowVerticalOffset: root.height * 0.013
+            shadowHorizontalOffset: root.width * 0.004
+            shadowVerticalOffset: root.height * 0.022
         }
         visible: root.source !== "" && root.loadSource !== ""
         onStatusChanged: {

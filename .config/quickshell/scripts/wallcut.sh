@@ -12,10 +12,11 @@
 #   wallcut.sh ~/some/dir      different wallpaper directory
 #   wallcut.sh -f ~/wall.jpg   one wallpaper, re-cut it
 #
-# Env: JOBS=2 MODEL=birefnet-general-lite OUTDIR=... WALLDIR=... WALLCUT_SHARD=i/N
+# Env: JOBS=2 MODEL=birefnet-general OUTDIR=... WALLDIR=... WALLCUT_SHARD=i/N
 #
-# rembg's default model is ~900 MB. This pins birefnet-general-lite
-# (~224 MB): u2netp's edges halo badly where the cutout crosses the digits.
+# rembg's default model is ~900 MB. This pins birefnet-general, the full
+# model: u2netp's edges halo badly where the cutout crosses the digits.
+# The download is cached in CI and under ~/.local/share/rembg locally.
 # If rembg is not on PATH, a venv at ~/.local/share/wallcut/venv is used.
 # Without rembg the script still writes the blur and a zero sidecar — the
 # clock keeps its glass, it just has no subject cutout.
@@ -24,7 +25,7 @@ set -uo pipefail
 
 WALLDIR="${WALLDIR:-$HOME/dotfiles/wallpapers}"
 OUTDIR="${OUTDIR:-$HOME/.cache/wallcut}"
-MODEL="${MODEL:-birefnet-general-lite}"
+MODEL="${MODEL:-birefnet-general}"
 JOBS="${JOBS:-2}"
 FORCE=0
 ONEFILE=""

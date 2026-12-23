@@ -12,11 +12,13 @@
 #   wallcut.sh ~/some/dir      different wallpaper directory
 #   wallcut.sh -f ~/wall.jpg   one wallpaper, re-cut it
 #
-# Env: JOBS=2 MODEL=birefnet-general OUTDIR=... WALLDIR=... WALLCUT_SHARD=i/N
+# Env: JOBS=2 MODEL=birefnet-general-lite OUTDIR=... WALLDIR=... WALLCUT_SHARD=i/N
 #
-# rembg's default model is ~900 MB. This pins birefnet-general, the full
-# model: u2netp's edges halo badly where the cutout crosses the digits.
-# The download is cached in CI and under ~/.local/share/rembg locally.
+# rembg's default model is ~900 MB. This pins birefnet-general-lite
+# (~224 MB, proven end-to-end here; the full general build produced no
+# cutouts in CI for a pre-download reason still being captured):
+# u2netp's edges halo badly where the cutout crosses the digits. The
+# download is cached in CI and under ~/.local/share/rembg locally.
 # If rembg is not on PATH, a venv at ~/.local/share/wallcut/venv is used.
 # Without rembg the script still writes the blur and a zero sidecar — the
 # clock keeps its glass, it just has no subject cutout.
@@ -25,7 +27,7 @@ set -uo pipefail
 
 WALLDIR="${WALLDIR:-$HOME/dotfiles/wallpapers}"
 OUTDIR="${OUTDIR:-$HOME/.cache/wallcut}"
-MODEL="${MODEL:-birefnet-general}"
+MODEL="${MODEL:-birefnet-general-lite}"
 JOBS="${JOBS:-2}"
 FORCE=0
 ONEFILE=""
@@ -112,12 +114,18 @@ PY
 
     if [[ ! -f "$png" || ( "$FORCE" -eq 1 && -n "$REMBG" ) ]]; then
         tmp_png="$OUTDIR/.$name.tmp.png"
-        # stderr stays visible: a silent rembg failure falls back to
-        # blur-only with no trace in the log (bit us in CI once already).
-        if [[ -n "$REMBG" ]] && "$REMBG" i -m "$MODEL" "$srcimg" "$tmp_png" >/dev/null; then
+        # Capture all rembg output: failures fall back to blur-only, and
+        # the reason must be in the log, not swallowed (bit us in CI twice:
+        # missing onnxruntime extra, then a pre-download failure whose
+        # message went to the discarded stdout).
+        errlog="$OUTDIR/.$name.rembg.err"
+        if [[ -n "$REMBG" ]] && "$REMBG" i -m "$MODEL" "$srcimg" "$tmp_png" >"$errlog" 2>&1; then
             cut="$tmp_png"
+            rm -f "$errlog"
         else
-            rm -f "$tmp_png"
+            echo "rembg failed for $name (model $MODEL), output:" >&2
+            tail -20 "$errlog" >&2 2>/dev/null
+            rm -f "$errlog" "$tmp_png"
             tmp_png=""
             # No subject: write a zero grid so the clock stays centered and
             # this wallpaper is not retried on every run.

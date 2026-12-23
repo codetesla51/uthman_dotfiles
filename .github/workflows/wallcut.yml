@@ -52,8 +52,8 @@ jobs:
       - name: Cache the cutout model
         uses: actions/cache@v4
         with:
-          path: ~/.local/share/rembg/models/birefnet-general
-          key: birefnet-general-v1
+          path: ~/.local/share/rembg/models/birefnet-general-lite
+          key: birefnet-general-lite-v1
       - name: Install rembg
         run: |
           # rembg's base install has no onnxruntime; without the [cpu] extra
@@ -65,7 +65,7 @@ jobs:
         env:
           OUTDIR: ${{ runner.temp }}/wallcut-out
           WALLDIR: ${{ runner.temp }}/wallpapers-all
-          MODEL: birefnet-general
+          MODEL: birefnet-general-lite
           JOBS: "2"
           WALLCUT_SHARD: ${{ matrix.shard }}/8
         run: bash .config/quickshell/scripts/wallcut.sh

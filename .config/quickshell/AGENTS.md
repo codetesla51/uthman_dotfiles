@@ -253,3 +253,25 @@ ScrollView {
 ```
 Never nest a `ListView` inside a `ScrollView`, and never put `anchors.*` inside a `Layout` child — use `Layout.alignment`.
 
+---
+
+## 12. The Blades Standard — How Modules and Animations Should Feel
+
+**A module is not a styled list or a panel with transitions bolted on. It should feel like one designed object with a physical logic.** The Blades theme switcher (`modules/ThemePanel.qml`) is the reference implementation. Apply this standard to shell modules, panels, launcher, bar, and animations one by one.
+
+1. **Start with one governing idea.** Write it as one sentence before coding: *"wallpapers are slanted blades fanned around one 16:9 window that opens flat and floods the screen."* Every visual and interaction must follow from that sentence; cut anything that doesn't.
+2. **Make geometry a system, not decoration.** One shape/angle/rule drives layout, clip shapes, frame brackets, palette bars, glint, and apply slashes. Derive positions and sizes from a few formulas tied to state (distance, openness, motion velocity), never piles of magic offsets.
+3. **Turn selection into a transformation.** The open item changes *meaning*, not just scale: a narrow sliver unfolds into the whole picture. State changes should tell a tiny visual story without labels.
+4. **Choreograph the moments.** Navigation, settle, apply, and close are distinct beats:
+   - scroll/drag = spring physics + velocity-driven lean/skew/streaks
+   - settle = brackets snap in, glint sweeps across, palette bars pop in staggered
+   - apply = chosen blade floods the whole screen, other blades fly off, three accent slashes sweep across
+   - idle = quiet; save the biggest motion for the payoff
+5. **Interaction must feel physical.** Use drag + fling with pointer capture and a movement threshold, normalized wheel input with fast steps, click another item to focus, click the front item to apply, keyboard for every action, `Esc` to close. Inputs feed the same motion state that drives the visuals.
+6. **Use the live theme as material.** Pull colours from Matugen (`colors.*`) via `palette`; never hard-code an accent. Preview items should reflect their own palette, while the applied item wears the shell's real palette. Let accents appear across bands, frame, aura, bars, and transitions — not just one border.
+7. **Keep previews real and crisp.** Use original wallpaper paths (not blurry thumbnails) with sensible `sourceSize`, `smooth`, and `mipmap`. No placeholder/mock art in the real shell.
+8. **Layer with restraint and stay self-contained.** Structure effects as clear layers (backdrop → bands/streaks → aura → content/blades → frame/glint/keys → slashes). No external daemons or asset dependencies. A dark stage, derived accents, and a few strong beats beat a pile of noise.
+9. **Ship the professional details.** Reduced-motion handling, focus/keyboard access, focus grab on open, cleanup after animations, error handling, and live verification: brace balance, no `\uXXXX` escapes, `qmllint`, clean quickshell restart log, IPC toggle, and screenshots of each state.
+
+---
+

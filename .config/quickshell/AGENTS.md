@@ -255,23 +255,18 @@ Never nest a `ListView` inside a `ScrollView`, and never put `anchors.*` inside 
 
 ---
 
-## 12. The Blades Standard — How Modules and Animations Should Feel
+## 12. The Design Bar — How Shell Modules and Animations Should Feel
 
-**A module is not a styled list or a panel with transitions bolted on. It should feel like one designed object with a physical logic.** The Blades theme switcher (`modules/ThemePanel.qml`) is the reference implementation. Apply this standard to shell modules, panels, launcher, bar, and animations one by one.
+**We spent many rounds tweaking carousels, wheels, and solar systems, and it still felt like iterating on a widget. Claude broke that loop in one pass with a complete, coherent idea. The lesson is not "everything should be blades." The lesson is the approach and the quality bar.**
 
-1. **Start with one governing idea.** Write it as one sentence before coding: *"wallpapers are slanted blades fanned around one 16:9 window that opens flat and floods the screen."* Every visual and interaction must follow from that sentence; cut anything that doesn't.
-2. **Make geometry a system, not decoration.** One shape/angle/rule drives layout, clip shapes, frame brackets, palette bars, glint, and apply slashes. Derive positions and sizes from a few formulas tied to state (distance, openness, motion velocity), never piles of magic offsets.
-3. **Turn selection into a transformation.** The open item changes *meaning*, not just scale: a narrow sliver unfolds into the whole picture. State changes should tell a tiny visual story without labels.
-4. **Choreograph the moments.** Navigation, settle, apply, and close are distinct beats:
-   - scroll/drag = spring physics + velocity-driven lean/skew/streaks
-   - settle = brackets snap in, glint sweeps across, palette bars pop in staggered
-   - apply = chosen blade floods the whole screen, other blades fly off, three accent slashes sweep across
-   - idle = quiet; save the biggest motion for the payoff
-5. **Interaction must feel physical.** Use drag + fling with pointer capture and a movement threshold, normalized wheel input with fast steps, click another item to focus, click the front item to apply, keyboard for every action, `Esc` to close. Inputs feed the same motion state that drives the visuals.
-6. **Use the live theme as material.** Pull colours from Matugen (`colors.*`) via `palette`; never hard-code an accent. Preview items should reflect their own palette, while the applied item wears the shell's real palette. Let accents appear across bands, frame, aura, bars, and transitions — not just one border.
-7. **Keep previews real and crisp.** Use original wallpaper paths (not blurry thumbnails) with sensible `sourceSize`, `smooth`, and `mipmap`. No placeholder/mock art in the real shell.
-8. **Layer with restraint and stay self-contained.** Structure effects as clear layers (backdrop → bands/streaks → aura → content/blades → frame/glint/keys → slashes). No external daemons or asset dependencies. A dark stage, derived accents, and a few strong beats beat a pile of noise.
-9. **Ship the professional details.** Reduced-motion handling, focus/keyboard access, focus grab on open, cleanup after animations, error handling, and live verification: brace balance, no `\uXXXX` escapes, `qmllint`, clean quickshell restart log, IPC toggle, and screenshots of each state.
+1. **Step back before tweaking.** If an iteration has been polished for several rounds and still feels generic, stop. Don't add another effect to a weak concept; replace the concept. A fresh complete idea beats endless micro-edits.
+2. **Commit to one strong concept.** State it in one sentence before coding. Make it physical, spatial, or mechanical enough that the interaction is obvious and memorable — e.g. the Blades switcher is *"wallpapers are slanted blades fanned around one 16:9 window that opens flat and floods the screen."* Another module might be a dial, a stack, an orbit, a lens, a waveform — choose whatever genuinely fits that module. Blades is a reference, not a template.
+3. **Let the concept drive everything.** Shape, layout, typography, palette, motion, and transitions should all come from the same idea. Prefer a few state-driven formulas (distance, openness, velocity, focus) over piles of magic offsets. If an element doesn't follow from the concept, cut it.
+4. **Make state changes tell a story.** Selecting should transform meaning, not just size or opacity. Settling should mark the choice with a small ritual (brackets, glint, bars, whatever fits the concept). Applying/closing/opening should have a clear payoff: what was chosen takes over the space, and the rest exits cleanly.
+5. **Choreograph motion as beats.** Idle is quiet. Navigation has weight and momentum (springs, flings, velocity-driven secondary motion). Landing has a distinct settle moment. The biggest move is saved for the payoff. Don't spread the same animation everywhere.
+6. **Make interaction feel handled.** Drag + fling with a movement threshold, normalized wheel input with fast steps, click-to-focus vs click-front-to-apply, full keyboard parity, `Esc` to close, focus grab on open. Inputs should drive the same motion state as the visuals.
+7. **Use real content and live theming.** Pull Matugen tokens (`colors.*`) via `palette`; no hard-coded accents. Use original images at a sensible `sourceSize` with `smooth`/`mipmap` for crisp previews. Integrate the palette across the whole scene — frame, glow, bars, streaks, transitions — not just one border.
+8. **Prototype the complete experience, then verify it live.** Build something self-contained enough to judge as a whole, with no extra daemons or placeholder art in the shell. Include reduced-motion handling, focus/keyboard access, cleanup after animations, and error handling. Verify with brace balance, no `\uXXXX` escapes, `qmllint`, a clean quickshell restart log, IPC toggle, and screenshots of each state.
+9. **The bar:** when a panel or animation appears, it should feel like *one designed thing* — not a standard widget with styling and a few transitions glued on. `modules/ThemePanel.qml` (Blades) is one proof of this bar. Copy the thinking, not the blades.
 
 ---
-

@@ -586,6 +586,8 @@ PanelWindow {
         id: wall
         anchors.fill: parent
         path: root.wallpaperPath
+        inkColor: root.foreground
+        paperColor: root.background
     }
 
     ClockFace {
@@ -834,8 +836,8 @@ PanelWindow {
                 wallFading: wall.fading,
                 wallCurrent: wall.currentPath,
                 wallPending: wall.pendingPath,
-                wallA: [wall.opacityA, wall.statusA],
-                wallB: [wall.opacityB, wall.statusB],
+                wallAnimating: wall.animating,
+                wallTarget: wall.targetPath,
                 cutoutExists: root.cutoutExists,
                 blurExists: root.blurExists,
                 blurStatus: clock2.blurStatus,

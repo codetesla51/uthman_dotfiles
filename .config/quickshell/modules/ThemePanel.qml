@@ -15,10 +15,6 @@ PanelWindow {
     property bool open: false
     property string currentWall: ""
     property var walls: []
-    // Wallpaper shown by the open picture; updated on landing so the
-    // sketch-then-colour transition runs over the settled picture.
-    property string previewSource: ""
-
     anchors { top: true; bottom: true; left: true; right: true }
     exclusionMode: ExclusionMode.Ignore
     color: "transparent"
@@ -320,11 +316,8 @@ PanelWindow {
             if (restIdx !== root.settledOn) {
                 root.settledOn = restIdx
                 root.landed = restIdx >= 0
-                if (root.landed) {
+                if (root.landed)
                     glintAnim.restart()
-                    if (root.count > 0)
-                        root.previewSource = root.fileUrl(root.walls[root.current].path)
-                }
             }
         }
     }
@@ -603,20 +596,6 @@ PanelWindow {
                     }
                 }
             }
-        }
-
-        // ── open picture transition (sketch, then colour) ──
-        SketchTransition {
-            id: openSketch
-            z: 4
-            visible: root.landed && root.flood === 0
-            x: (root.width - root.restW) / 2
-            y: root.topY
-            width: root.restW
-            height: root.restH
-            source: root.previewSource
-            inkColor: colors.foreground
-            paperColor: colors.background
         }
 
         // ── corner brackets around the open blade ──

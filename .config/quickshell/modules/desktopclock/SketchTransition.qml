@@ -11,6 +11,13 @@ Item {
     property color paperColor: "#0d0f12"
     property real progress: 1
 
+    readonly property bool animating: _animating
+    readonly property bool ready: _target !== "" && newImage.status === Image.Ready
+    readonly property string targetSource: _target
+    readonly property string shownSource: _current
+
+    signal settled(string source)
+
     // _current is the picture fully shown before the current transition;
     // _target is the picture being drawn/filled in.
     property string _current: ""
@@ -23,6 +30,8 @@ Item {
             root._current = root._target
         root.progress = 1
         root._animating = false
+        if (root._current !== "")
+            root.settled(root._current)
     }
 
     function begin() {
@@ -42,6 +51,8 @@ Item {
             root.progress = 1
             root._animating = false
             anim.stop()
+            if (root._current !== "")
+                root.settled(root._current)
             return
         }
         if (root._current === "") {
@@ -79,10 +90,18 @@ Item {
         asynchronous: true
         cache: true
         onStatusChanged: {
-            if (status === Image.Ready && root.source === root._target
-                    && root._target !== "" && root._target !== root._current
-                    && !root._animating)
+            if (status !== Image.Ready || root.source !== root._target
+                    || root._target === "")
+                return
+            if (root._animating)
+                return
+            if (root._target === root._current) {
+                // First picture (or a switch back to the shown one) has landed.
+                if (root._current !== "")
+                    root.settled(root._current)
+            } else {
                 root.begin()
+            }
         }
     }
 

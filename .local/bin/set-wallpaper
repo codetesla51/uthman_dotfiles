@@ -46,10 +46,8 @@ if [[ -n "$WALL" ]]; then
         setsid "$DAEMON" >/dev/null 2>&1 &
         sleep 0.3
     fi
-    # DesktopClock owns the visible transition (it crossfades its own
-    # wallpaper surface). Keep awww current underneath without a second,
-    # competing full-screen animation.
-    "$WALL" img "$IMAGE" --transition-type none &
+    # Wavy wipe sweeping across the screen, 0.7s — fast with character.
+    "$WALL" img "$IMAGE" --transition-type wave --transition-angle 45 --transition-duration 0.7 --transition-fps 60 &
 else
     pkill -x swaybg 2>/dev/null
     sleep 0.2
@@ -59,9 +57,6 @@ fi
 
 getTheme "$IMAGE" &
 wait
-
-# Desktop clock glass: cut the new wallpaper in the background (blur + subject).
-setsid "$HOME/.config/quickshell/scripts/wallcut.sh" "$IMAGE" >/dev/null 2>&1 &
 
 # Nudge filemanager (watches theme.name) to hot-reload its matugen colors.
 mkdir -p ~/.local/state/omarchy/current

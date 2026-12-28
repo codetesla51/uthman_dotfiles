@@ -4,7 +4,7 @@ if command -v omarchy-menu-keybindings >/dev/null 2>&1; then
   omarchy-menu-keybindings --print | rofi -dmenu -theme ~/.config/rofi/list.rasi -p '⌨️  Keybindings' -i -lines 20
 else
   # The live Hyprland config is Lua; bindings.conf is a legacy copy. Parse the
-  # Lua binds so newly added personal binds (desktop clock, etc.) show up here.
+  # Lua binds so newly added personal binds show up here.
   python3 - <<'PY' | rofi -dmenu -theme ~/.config/rofi/list.rasi -p '⌨️  Keybindings' -i -lines 20
 import pathlib, re
 

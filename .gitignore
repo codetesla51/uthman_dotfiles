@@ -105,6 +105,16 @@ plan.md
 .local/bin/texlua
 .local/bin/texluac
 .local/bin/tlmgr
+.local/bin/biber
+.local/bin/lwarpmk
+.local/bin/makeindex
+.local/bin/mkindex
+.local/bin/mptopdf
+.local/bin/pdfatfi
+.local/bin/thumbpdf
+.local/bin/tlshell
+.local/bin/xdvi
+.local/bin/xdvi-xaw
 .local/bin/updmap
 .local/bin/updmap-sys
 .local/bin/updmap-user

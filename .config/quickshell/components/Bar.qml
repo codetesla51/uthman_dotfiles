@@ -171,7 +171,11 @@ PanelWindow {
 
         RowLayout {
             id: leftRow
-            anchors { left: parent.left; top: parent.top; bottom: parent.bottom; topMargin: 6; bottomMargin: 8 }
+            // Keep the closed input region inside the 54px bar strip. Stretching
+            // this row to the bottom of the 680px surface made its mask swallow
+            // clicks down the whole left edge of tiled windows.
+            anchors { left: parent.left; top: parent.top; topMargin: 6 }
+            height: 42
             spacing: 6
             opacity: bar.barsVisible ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Bloom.fast; easing.type: Easing.Bezier; easing.bezierCurve: Bloom.out } }
@@ -473,8 +477,8 @@ PanelWindow {
                     open: bar.controlOpen
                     t: bar.t
                     anchors { top: parent.top; horizontalCenter: parent.horizontalCenter }
-                    // Centred in the open body: (645 - 571) / 2 = 37.
-                    anchors.topMargin: 37
+                    // Slightly above centre: 25 top, 49 bottom in the open body.
+                    anchors.topMargin: 25
                     onCloseRequested: bar.controlOpen = false
                 }
             }
@@ -482,7 +486,8 @@ PanelWindow {
 
         RowLayout {
             id: rightRow
-            anchors { right: parent.right; top: parent.top; bottom: parent.bottom; topMargin: 6; bottomMargin: 8; rightMargin: 6 }
+            anchors { right: parent.right; top: parent.top; topMargin: 6; rightMargin: 6 }
+            height: 42
             spacing: 6
             opacity: bar.barsVisible ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Bloom.fast; easing.type: Easing.Bezier; easing.bezierCurve: Bloom.out } }

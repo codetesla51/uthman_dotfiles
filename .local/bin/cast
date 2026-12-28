@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# cast — mirror this laptop to the edtech panel.
+# Channel 11 is forced because the phone hotspot drags the P2P group onto
+# channel 2, which Miracast sinks refuse.
+PEER=${PEER:-2e:fe:e2:dd:0f:7a}
+exec /home/uthman/.local/bin/fluxcast \
+    --wfd-peer "$PEER" \
+    --wfd-p2p-backend wpas \
+    --wfd-go-intent 0 \
+    --wfd-p2p-channel 11 \
+    --wfd-encoder x264 \
+    --output-res 1920x1080 \
+    --fps 30 \
+    --monitor eDP-1 \
+    "$@"

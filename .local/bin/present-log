@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Follow the presentation log.
+exec tail -n 20 -f "$HOME/present-auto.log"

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Launch Motorcycle Night Ride (Windows Unity build) under Wine + DXVK.
+# Usage: motorcycle-night-ride [extra Unity args...]
+#   MNR_RES=1920x1080   resolution (default 1280x720 for the HD 520 iGPU)
+#   MNR_WINDOWED=1      borderless window instead of fullscreen
+#   MNR_MANGOHUD=1      show FPS/GPU overlay (MangoHud)
+set -euo pipefail
+
+GAME_DIR="$HOME/Games/MotorcycleNightRide/Motorcycle Night Ride"
+export WINEPREFIX="$HOME/.local/share/wineprefixes/motorcyclenightride"
+export WINEDEBUG="${WINEDEBUG:--all}"
+export WINEDLLOVERRIDES="d3d11,dxgi,d3d10core,d3d9=n,b"
+
+res="${MNR_RES:-1280x720}"
+args=(-screen-width "${res%x*}" -screen-height "${res#*x}" -force-d3d11)
+if [[ "${MNR_WINDOWED:-0}" == 1 ]]; then
+  args+=(-screen-fullscreen 0 -popupwindow)
+else
+  args+=(-screen-fullscreen 1)
+fi
+
+launcher=()
+if [[ "${MNR_MANGOHUD:-0}" == 1 ]]; then
+  launcher=(mangohud)
+fi
+if systemctl --user start gamemoded 2>/dev/null && systemctl --user is-active --quiet gamemoded; then
+  launcher=(gamemoderun "${launcher[@]}")
+fi
+
+cd "$GAME_DIR"
+exec "${launcher[@]}" wine ./Motorcycle_Night_Ride.exe "${args[@]}" "$@"

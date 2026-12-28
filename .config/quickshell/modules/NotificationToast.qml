@@ -2,109 +2,264 @@ import Quickshell
 import Quickshell.Services.Notifications
 import QtQuick
 import QtQuick.Layouts
-import "../components/Bloom.js" as Bloom
+import QtQuick.Shapes
+import QtQuick.Effects
 import "DripKind.js" as Drip
 
-// Drip toast. Fixed 320px capsule so it never grows or shifts; text elides
-// instead of wrapping. Empty fields collapse, app name substitutes for a
-// missing summary, and images get a thumbnail. Radius is height/2 so it is
-// always a perfect capsule.
-//
-// The item is one stack slot tall (card + gap) so the gap collapses with the
-// card on exit. That removes the 26px jump the old Column spacing left behind
-// when a finished toast was destroyed.
+// Fluid drip toast. All motion comes from springs stepped once per frame, so
+// anything can be interrupted without snapping.
+// NotificationCenter keeps assigning root.y; the card springs after it.
 Item {
     id: root
 
     required property var notification
     required property var colors
-    required property int stackIndex
     required property int railWidth
 
     signal expired()
 
-    readonly property bool alive: notification !== null
-    readonly property bool critical: alive && notification.urgency === NotificationUrgency.Critical
-    readonly property var info: Drip.classify(root.alive ? notification : null, root.critical)
-    readonly property color kindColor: Drip.color(root.info.kind)
-    readonly property string glyph: (root.info.glyph && root.info.glyph !== "")
-                                    ? root.info.glyph
-                                    : Drip.glyphForApp(root.alive ? notification.appName : "")
+    readonly property bool isToast: true
+    property string state_: "open"      // open | closing | done
 
-    property string state_: "open"
+    // Snapshot of the notification, so the exit never goes blank.
+    property string titleText: ""
+    property string bodyText: ""
+    property string imageSource: ""
+    property string glyph: ""
+    property string kind: ""
+    property color kindColor: "white"
+    property bool critical: false
 
-    readonly property string summary: root.alive ? String(notification.summary || "").replace(/<[^>]*>/g, "") : ""
-    readonly property string bodyText: root.alive ? String(notification.body || "").replace(/<[^>]*>/g, "") : ""
-    readonly property string appText: root.alive ? String(notification.appName || "").replace(/<[^>]*>/g, "") : ""
-    readonly property string displayTitle: root.summary !== "" ? root.summary : (root.appText !== "" ? root.appText : "Notification")
-    readonly property string displayBody: root.bodyText !== "" ? root.bodyText : (root.summary !== "" ? root.appText : "")
-    readonly property bool hasImage: root.alive && notification.image !== undefined && notification.image !== ""
-
-    // Single-line only: text elides instead of wrapping, so height is constant.
-    readonly property int targetH: root.hasImage ? 64 : 56
-    // Fixed width. Long text elides; the capsule never grows or shifts.
+    readonly property bool sticky: critical || kind === "run"
+    readonly property int targetH: imageSource !== "" ? 64 : 56
     readonly property int targetW: 320
-    // The 10px side margins are headroom for the entrance overshoot.
     readonly property int gap: 26
-
-    // Geometry from DripCore/Island.swift / Card.swift, widened for legibility.
-    readonly property int centerX: railWidth / 2
-    readonly property int rowStep: root.targetH + root.gap
-    property int originY: -(stackIndex * rowStep)
-
-    // DripCore/Card.swift:187 — fixed 4.5s drain, ignoring sender expiry.
     property int durationMs: 4500
-    property int leftMs: durationMs
-    readonly property real progress: durationMs > 0 ? Math.max(0, leftMs / durationMs) : 1
+    property real leftMs: durationMs
+    readonly property real progress: Math.max(0, Math.min(1, leftMs / durationMs))
 
-    width: railWidth          // window is exactly this wide, so the card is centred
-    height: targetH + gap
+    property bool gone: false           // the sender already closed it
+    property string closeHow: "dismiss"
+    property bool started: false
+    property real dragStart: 0
+    property real dragSpeed: 0
+
+    width: railWidth
+    // The slot is released at once; the springs make the stack flow into it.
+    height: state_ === "open" ? targetH + gap : 0
+    z: state_ === "open" ? 1 : 0
+
+    // period: seconds per swing. damping: 1 means no bounce.
+    component Spring: QtObject {
+        property real v: 0
+        property real to: 0
+        property real s: 0
+        property real period: 0.5
+        property real damping: 0.8
+        function step(dt) {
+            const w = 2 * Math.PI / period
+            const n = Math.ceil(dt / 0.004)
+            const h = dt / n
+            let pos = v, vel = s
+            for (let i = 0; i < n; i++) {
+                vel += (w * w * (to - pos) - 2 * damping * w * vel) * h
+                pos += vel * h
+            }
+            s = vel
+            v = pos
+        }
+    }
+
+    Spring { id: yS; period: 0.5; damping: 0.8 }
+    Spring { id: openS; to: 1; period: 0.6; damping: 0.76 }
+    Spring { id: xS; period: 0.45; damping: 0.85 }
+    Spring { id: pressS; v: 1; to: 1; period: 0.3; damping: 0.6 }
+    Spring { id: fadeS; v: 1; to: 1; period: 0.3; damping: 1 }
+
+    // Keeps the notification object (and its image) alive until we are done.
+    RetainableLock { object: root.notification; locked: true }
+
+    function clean(text) {
+        return String(text || "").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim()
+    }
+
+    function clamp(x) { return Math.max(0, Math.min(1, x)) }
+
+    function refresh() {
+        const n = notification
+        if (!n || state_ !== "open") return
+        const summary = clean(n.summary), body = clean(n.body), app = clean(n.appName)
+        critical = n.urgency === NotificationUrgency.Critical
+        const info = Drip.classify(n, critical)
+        kind = info.kind
+        kindColor = Drip.color(info.kind)
+        const appGlyph = Drip.glyphForApp(n.appName)
+        glyph = (info.glyph && info.glyph !== "") ? info.glyph : (appGlyph || Drip.glyphs.info)
+        titleText = summary || app || "Notification"
+        bodyText = body || (summary ? app : "")
+        imageSource = n.image || ""
+        leftMs = durationMs
+    }
+
+    function close(how) {
+        if (state_ !== "open") return
+        closeHow = how
+        state_ = "closing"
+        fadeS.to = 0
+        pressS.to = 1
+        if (how !== "flick") {
+            openS.damping = 1
+            openS.to = 0
+            yS.to = yS.v - 20
+        }
+    }
+
+    // Public name kept in case NotificationCenter calls it.
+    function dismiss() { close("dismiss") }
+
+    function activate() {
+        if (state_ !== "open") return
+        let action = null
+        if (notification && notification.actions) {
+            const actions = notification.actions
+            for (let i = 0; i < actions.length; i++) {
+                if (actions[i].identifier === "default") {
+                    action = actions[i]
+                    break
+                }
+            }
+        }
+        close("dismiss")
+        if (action) action.invoke()
+    }
+
+    function finish() {
+        state_ = "done"
+        // Untracking releases the notification from the server after close.
+        // Calling expire()/dismiss() here races the server's own close and
+        // logs "Cannot close destroyed notification".
+        if (notification) notification.tracked = false
+        expired()
+        destroy()
+    }
+
+    Connections {
+        target: root.notification
+        function onSummaryChanged() { root.refresh() }
+        function onBodyChanged() { root.refresh() }
+        function onAppNameChanged() { root.refresh() }
+        function onImageChanged() { root.refresh() }
+        function onUrgencyChanged() { root.refresh() }
+        function onClosed(reason) {
+            root.gone = true
+            root.close("dismiss")
+        }
+    }
+
+    FrameAnimation {
+        running: root.state_ !== "done"
+        onTriggered: {
+            const dt = Math.min(frameTime, 0.05)
+            if (!root.started) {
+                yS.v = root.y - 40
+                root.started = true
+            }
+            if (root.state_ === "open") {
+                yS.to = root.y
+                // Lower cards follow a beat later, like a current.
+                yS.period = 0.5 + Math.min(3, root.y / (root.targetH + root.gap)) * 0.07
+                if (!root.sticky && !hover.hovered && !drag.active) {
+                    root.leftMs -= dt * 1000
+                    if (root.leftMs <= 0) root.close("expire")
+                }
+            }
+            yS.step(dt)
+            openS.step(dt)
+            xS.step(dt)
+            pressS.step(dt)
+            fadeS.step(dt)
+            if (root.state_ === "closing" && fadeS.v < 0.01) root.finish()
+        }
+    }
 
     Rectangle {
         id: card
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: originY
-        width: targetW                // fixed geometry; scale animates growth
-        height: targetH
-        scale: 0.08
-        radius: height / 2            // always a perfect circle / capsule
+
+        readonly property real stretch: Math.max(-0.05, Math.min(0.07, yS.s / 5000))
+        readonly property real size: (0.55 + 0.45 * root.clamp(openS.v * 2.2)) * pressS.v
+
+        width: root.targetH + (root.targetW - root.targetH) * Math.max(0, openS.v)
+        height: root.targetH
+        x: (root.width - width) / 2 + xS.v
+        y: yS.v - root.y
+        radius: height / 2
         color: "#0a0a0a"
         border.width: 1
-        border.color: root.colors.alpha(root.kindColor, 0.22)
+        border.color: root.colors.alpha(root.kindColor, 0.25)
         clip: true
+        opacity: root.clamp(openS.v * 5) * root.clamp(fadeS.v * (root.state_ === "open" ? 2 : 1))
+        transform: Scale {
+            origin.x: card.width / 2
+            origin.y: card.height / 2
+            xScale: card.size * (1 - card.stretch)
+            yScale: card.size * (1 + card.stretch)
+        }
 
+        // Fixed width, so text never reflows while the capsule opens.
         RowLayout {
             id: content
-            anchors.fill: parent
-            anchors.leftMargin: 14
-            anchors.rightMargin: 14
-            spacing: 10
-            opacity: 0
-            transform: Translate { id: contentLift; y: 6 }
+            readonly property real shown: root.clamp((openS.v - 0.35) / 0.6)
 
-            Image {
-                visible: root.hasImage
-                Layout.preferredWidth: visible ? 40 : 0
-                Layout.preferredHeight: visible ? 40 : 0
-                Layout.alignment: Qt.AlignVCenter
-                source: root.alive ? notification.image : ""
-                fillMode: Image.PreserveAspectCrop
-                asynchronous: true
-                clip: true
+            width: root.targetW - 28
+            height: parent.height
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: 10
+            opacity: shown
+            transform: Translate { y: (1 - content.shown) * 7 }
+
+            Item {
+                visible: root.imageSource !== ""
+                Layout.preferredWidth: 40
+                Layout.preferredHeight: 40
+
+                Image {
+                    id: picture
+                    anchors.fill: parent
+                    source: root.imageSource
+                    sourceSize: Qt.size(80, 80)
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
+                    visible: false
+                }
+                Rectangle {
+                    id: pictureMask
+                    anchors.fill: parent
+                    radius: 20
+                    layer.enabled: true
+                    visible: false
+                }
+                MultiEffect {
+                    anchors.fill: parent
+                    source: picture
+                    maskEnabled: true
+                    maskSource: pictureMask
+                }
             }
 
             Text {
+                id: icon
+                readonly property bool spinning: root.kind === "run"
+
                 Layout.preferredWidth: 24
                 text: root.glyph
                 color: root.kindColor
                 font.family: "Phosphor"
                 font.pixelSize: 20
-                Layout.alignment: Qt.AlignVCenter
-                transformOrigin: Item.Center
+                horizontalAlignment: Text.AlignHCenter
+                onSpinningChanged: if (!spinning) rotation = 0
 
-                // Running jobs get a slow turn; everything else stays still.
                 RotationAnimator on rotation {
-                    running: root.info.kind === "run"
+                    running: icon.spinning
                     from: 0; to: 360; duration: 2400
                     loops: Animation.Infinite
                 }
@@ -115,153 +270,99 @@ Item {
                 spacing: 1
 
                 Text {
-                    text: root.displayTitle
+                    Layout.fillWidth: true
+                    text: root.titleText
+                    textFormat: Text.PlainText
                     color: root.kindColor
-                    font.family: colors.fontSans
+                    font.family: root.colors.fontSans
                     font.pixelSize: 14
                     font.weight: Font.DemiBold
-                    wrapMode: Text.NoWrap
+                    maximumLineCount: 1
                     elide: Text.ElideRight
-                    Layout.fillWidth: true
                 }
-
                 Text {
-                    text: root.displayBody
-                    color: "#f5f5f0"
-                    opacity: 0.66
-                    font.family: colors.fontSans
-                    font.pixelSize: 12
-                    wrapMode: Text.NoWrap
-                    elide: Text.ElideRight
                     Layout.fillWidth: true
                     visible: text !== ""
+                    text: root.bodyText
+                    textFormat: Text.PlainText
+                    color: "#f5f5f0"
+                    opacity: 0.66
+                    font.family: root.colors.fontSans
+                    font.pixelSize: 12
+                    maximumLineCount: 1
+                    elide: Text.ElideRight
                 }
             }
 
-            Canvas {
-                id: ring
+            Shape {
                 Layout.preferredWidth: 20
                 Layout.preferredHeight: 20
-                Layout.alignment: Qt.AlignVCenter
-                antialiasing: true
+                layer.enabled: true
+                layer.samples: 4
 
-                onPaint: {
-                    var ctx = getContext("2d")
-                    ctx.reset()
-                    ctx.lineWidth = 2.4
-                    ctx.strokeStyle = Qt.rgba(0.96, 0.96, 0.94, 0.28)
-                    ctx.beginPath()
-                    ctx.arc(10, 10, 8.6, 0, 2 * Math.PI)
-                    ctx.stroke()
-                    ctx.strokeStyle = root.kindColor
-                    ctx.beginPath()
-                    ctx.arc(10, 10, 8.6, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * root.progress)
-                    ctx.stroke()
+                ShapePath {
+                    strokeColor: "#47f5f5f0"
+                    strokeWidth: 2.4
+                    fillColor: "transparent"
+                    PathAngleArc {
+                        centerX: 10; centerY: 10; radiusX: 8.6; radiusY: 8.6
+                        startAngle: 0; sweepAngle: 360
+                    }
                 }
-
-                Connections {
-                    target: root
-                    function onProgressChanged() { ring.requestPaint() }
+                ShapePath {
+                    strokeColor: root.kindColor
+                    strokeWidth: 2.4
+                    fillColor: "transparent"
+                    PathAngleArc {
+                        centerX: 10; centerY: 10; radiusX: 8.6; radiusY: 8.6
+                        startAngle: -90
+                        sweepAngle: root.kind === "run" ? 108 : 360 * root.progress
+                    }
                 }
-                Component.onCompleted: ring.requestPaint()
             }
         }
 
-        MouseArea {
-            anchors.fill: parent
-            z: 5
+        HoverHandler {
+            id: hover
+            enabled: root.state_ === "open"
             cursorShape: Qt.PointingHandCursor
-            onClicked: root.dismiss()
         }
-    }
 
-    Timer {
-        id: countdown
-        interval: 80
-        running: root.state_ === "open" && !root.critical
-        repeat: true
-        onTriggered: {
-            root.leftMs -= 80
-            if (root.leftMs <= 0) root.dismiss()
+        TapHandler {
+            enabled: root.state_ === "open"
+            onPressedChanged: pressS.to = pressed ? 0.96 : 1
+            onTapped: root.activate()
         }
-    }
 
-    // Short spring for the drop, softer overshoot for the capsule, then the
-    // text lifts the last few pixels instead of popping in.
-    ParallelAnimation {
-        id: enterAnim
-        NumberAnimation {
-            target: card; property: "y"
-            from: root.originY; to: 0; duration: 300
-            easing.type: Easing.Bezier; easing.bezierCurve: Bloom.snap
-        }
-        NumberAnimation {
-            target: card; property: "scale"
-            from: 0.08; to: 1; duration: 320
-            easing.type: Easing.Bezier; easing.bezierCurve: [0.22, 1.18, 0.36, 1]
-        }
-        SequentialAnimation {
-            PauseAnimation { duration: 50 }
-            ParallelAnimation {
-                NumberAnimation {
-                    target: content; property: "opacity"
-                    from: 0; to: 1; duration: 150
-                    easing.type: Easing.Bezier; easing.bezierCurve: Bloom.out
+        DragHandler {
+            id: drag
+            enabled: root.state_ === "open"
+            target: null
+            yAxis.enabled: false
+
+            onActiveTranslationChanged: {
+                if (!active) return
+                xS.v = xS.to = root.dragStart + activeTranslation.x
+                xS.s = 0
+            }
+            onCentroidChanged: if (active) root.dragSpeed = centroid.velocity.x
+            onActiveChanged: {
+                if (active) {
+                    root.dragStart = xS.v
+                    root.dragSpeed = 0
+                    return
                 }
-                NumberAnimation {
-                    target: contentLift; property: "y"
-                    from: 6; to: 0; duration: 180
-                    easing.type: Easing.Bezier; easing.bezierCurve: Bloom.soft
+                xS.s = root.dragSpeed       // keep the finger's speed
+                const aim = xS.v + root.dragSpeed * 0.15
+                if (Math.abs(aim) > 110) {
+                    xS.to = Math.sign(aim) * 460
+                    root.close("flick")
+                } else {
+                    xS.to = 0
                 }
             }
         }
     }
 
-    // Retract in one motion: shrink, fade the text, rise into the island and
-    // collapse the slot together. The old version paused between steps.
-    ParallelAnimation {
-        id: exitAnim
-        NumberAnimation {
-            target: card; property: "scale"
-            to: 0.08; duration: 130
-            easing.type: Easing.Bezier; easing.bezierCurve: Bloom.soft
-        }
-        NumberAnimation {
-            target: content; property: "opacity"
-            to: 0; duration: 80
-            easing.type: Easing.Bezier; easing.bezierCurve: Bloom.out
-        }
-        NumberAnimation {
-            target: contentLift; property: "y"
-            to: 4; duration: 100
-            easing.type: Easing.Bezier; easing.bezierCurve: Bloom.out
-        }
-        NumberAnimation {
-            target: card; property: "y"
-            to: root.originY; duration: 190
-            easing.type: Easing.Bezier; easing.bezierCurve: [0.4, 0, 0.2, 1]
-        }
-        NumberAnimation {
-            target: root; property: "height"
-            to: 0; duration: 190
-            easing.type: Easing.Bezier; easing.bezierCurve: [0.4, 0, 0.2, 1]
-        }
-        onFinished: {
-            root.expired()
-            root.destroy()
-        }
-    }
-
-    function dismiss() {
-        if (root.state_ !== "open") return
-        root.state_ = "closing"
-        if (alive) notification.tracked = false
-        countdown.stop()
-        exitAnim.start()
-    }
-
-    Component.onCompleted: {
-        root.leftMs = root.durationMs
-        enterAnim.start()
-    }
+    Component.onCompleted: refresh()
 }

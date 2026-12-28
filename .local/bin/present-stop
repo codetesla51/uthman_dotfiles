@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Stop the presentation screen hunt and any active cast.
+pkill -f '/present\.sh auto' 2>/dev/null
+pkill -f '/fluxcast-patched/main.py' 2>/dev/null
+pkill -f '/opt/fluxcast/main.py' 2>/dev/null
+echo "present-stop: stopped"

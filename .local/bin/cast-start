@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Start the Miracast hunt as a user service (survives shell exits).
+systemctl --user daemon-reload
+systemctl --user enable --now wfd-hunt.service
+systemctl --user --no-pager --lines=0 status wfd-hunt.service | sed -n '1,4p'
+echo "log: cast-log"

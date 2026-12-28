@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+# Local development install of the Beep CLI from ~/projects/Beep-cli.
+# Releases replace this with a bun-compiled binary.
+exec env BEEP_API_URL="${BEEP_API_URL:-http://127.0.0.1:3333}" \
+  node --experimental-strip-types /home/uthman/projects/Beep-cli/apps/cli/src/index.ts "$@"

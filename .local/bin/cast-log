@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Watch both the hunt log and the current cast attempt.
+tail -n 20 -f "$HOME/wfd-hunt.log" "$HOME/fluxcast-present.log"

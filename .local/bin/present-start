@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Hunt for a Miracast/WFD display and connect; keeps retrying.
+pkill -f '/present\.sh auto' 2>/dev/null
+sleep 1
+TRIES="${TRIES:-2000}" nohup bash "$HOME/present.sh" auto >> "$HOME/present-auto.log" 2>&1 < /dev/null &
+echo "present-start: hunting (log: ~/present-auto.log)"

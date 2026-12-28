@@ -86,7 +86,7 @@ Item {
     NumberAnimation { id: introAnim; target: root; property: "intro"; from: 0; to: 1
         duration: 1400; onFinished: root.ready() }
     NumberAnimation { id: outAnim; target: root; property: "out"; to: 1
-        duration: root.theme ? root.theme.lockOutMs : 340; easing.type: Easing.InCubic
+        duration: root.theme ? root.theme.lockOutMs : 850; easing.type: Easing.InOutCubic
         onFinished: root.unlockAnimationFinished() }
     SequentialAnimation {
         id: shakeAnim
@@ -606,15 +606,21 @@ Item {
         model: 3
         Rectangle {
             required property int index
-            readonly property real k: Math.max(0, Math.min(1, root.out * 1.4 - index * 0.18))
+            readonly property real k: Math.max(0, Math.min(1, root.out * 1.28 - index * 0.1))
             visible: k > 0 && k < 1
-            width: root.width * (0.16 - index * 0.035); height: root.height * 1.1
-            y: -root.height * 0.05
-            x: -root.width * 0.45 + root.width * 1.75 * k
+            width: root.width * (0.30 - index * 0.05); height: root.height * 1.2
+            y: -root.height * 0.1
+            x: -root.width * 0.55 + root.width * 1.9 * k
             antialiasing: true
             color: index === 0 ? root.accent : index === 1 ? root.accent2 : root.accent3
             transform: Matrix4x4 { matrix: Qt.matrix4x4(1, -0.32, 0, 0.16 * root.height,
                 0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1) }
+            Rectangle {   // bright leading edge
+                anchors.right: parent.right
+                width: 8; height: parent.height
+                color: root.ivory
+                opacity: 0.55
+            }
         }
     }
 }

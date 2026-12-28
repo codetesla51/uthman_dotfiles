@@ -93,7 +93,7 @@ Scope {
 
     Timer {
         id: unlockTimer
-        interval: (root.theme ? root.theme.lockOutMs : 220) + 200
+        interval: (root.theme ? root.theme.lockOutMs : 850) + 200
         repeat: false
         onTriggered: root.finishUnlock()
     }

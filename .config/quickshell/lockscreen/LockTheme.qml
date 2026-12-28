@@ -125,7 +125,7 @@ QtObject {
     // 860ms cascade. Unlock: everything lets go in 340ms. No idle motion
     // after that, so the lock costs nothing while it sits there.
     readonly property int lockInMs: 520
-    readonly property int lockOutMs: 340
+    readonly property int lockOutMs: 850
     readonly property int lockRevealMs: 860
     readonly property real lockInScale: 0.94
     readonly property real lockOutScale: 1.016

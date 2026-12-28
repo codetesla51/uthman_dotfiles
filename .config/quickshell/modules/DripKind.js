@@ -182,7 +182,6 @@ function glyphForApp(name) {
     if (n.indexOf("failwatch") !== -1) return ch(0xe4e0)
     if (n.indexOf("watchcat") !== -1) return ch(0xe4e0)
     if (n.indexOf("hyprland") !== -1) return ch(0xeb02)
-    if (n.indexOf("wallcut") !== -1) return ch(0xe2ca)
     if (n.indexOf("weather") !== -1) return ch(0xe540)
     if (n.indexOf("usb") !== -1) return ch(0xe956)
     if (n.indexOf("udisk") !== -1) return ch(0xe956)

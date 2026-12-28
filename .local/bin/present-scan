@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# One-shot Wi-Fi Display scan.
+exec fluxcast --wfd-scan --wfd-timeout "${1:-30}"

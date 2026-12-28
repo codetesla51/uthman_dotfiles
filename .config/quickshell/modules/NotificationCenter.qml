@@ -53,9 +53,11 @@ Item {
     // Close plays out before the window hides (visible binds running).
     onPanelOpenChanged: {
         if (panelOpen) {
+            closeAnim.stop()
             if (!hasLoaded) { loading = true; loadTimer.restart() }
             openAnim.restart()
         } else {
+            openAnim.stop()
             selectedNid = -1
             closeAnim.restart()
         }
@@ -193,8 +195,11 @@ Item {
         // Start below the bar and position explicitly: implicitWidth alone
         // drifted when the rail resized, which shifted notifications off-centre.
         anchors { top: true; left: true }
+        // Window starts 20px above the resting stack so the entrance drop and
+        // retract never clip against the surface edge; the column is offset
+        // by the same 20px, keeping the visible rest position unchanged.
         margins {
-            top: 110
+            top: 62
             left: Math.max(0, (Screen.width - root.toastRailWidth) / 2)
         }
         exclusionMode: ExclusionMode.Ignore
@@ -202,20 +207,26 @@ Item {
         WlrLayershell.namespace: "qs-toasts"
         WlrLayershell.layer: WlrLayer.Overlay
         // No resident window: idle means zero input interception.
-        visible: openToasts().length > 0 || closingToasts().length > 0
-                 || root.waitingCount > 0
+        visible: toastColumn.children.length > 0 || root.waitingCount > 0
+        // Only the capsule column itself should catch clicks; the rest of the
+        // transparent layer surface used to swallow desktop clicks.
+        mask: Region {
+            x: 10
+            y: 48
+            width: Math.max(0, root.toastRailWidth - 20)
+            height: toastColumn.height
+        }
         implicitWidth: root.toastRailWidth
-        implicitHeight: Math.max(340, toastColumn.implicitHeight + 180)
+        implicitHeight: Math.max(340, toastColumn.height + 228)
 
-        Column {
+        // Manual stack: NotificationCenter.layoutToasts() positions each
+        // toast (newest at the top), and each toast owns its collapsing
+        // height. Column cannot reorder a newly created child to the top.
+        Item {
             id: toastColumn
-            anchors { top: parent.top; horizontalCenter: parent.horizontalCenter }
-            // Must match the toast item width, or Column left-aligns each
-            // 320px toast inside a wider column and the window clips half.
+            anchors { top: parent.top; topMargin: 48; horizontalCenter: parent.horizontalCenter }
             width: root.toastRailWidth
-            // Each toast owns its own bottom gap (height = card + gap), so the
-            // gap collapses with the card instead of jumping on destroy.
-            spacing: 0
+            height: 0
         }
 
         // Waiting count: a circle below the stack, same near-black as the
@@ -223,12 +234,17 @@ Item {
         Rectangle {
             id: waitingCircle
             anchors.horizontalCenter: parent.horizontalCenter
-            y: toastColumn.y + toastColumn.implicitHeight + 22
+            y: toastColumn.y + toastColumn.height + 22
             width: 46
             height: 46
             radius: 23
             color: "#0a0a0a"
-            visible: root.waitingCount > 0
+            opacity: root.waitingCount > 0 ? 1 : 0
+            scale: root.waitingCount > 0 ? 1 : 0.7
+            visible: opacity > 0.01
+            Behavior on y { NumberAnimation { duration: 180; easing.type: Easing.Bezier; easing.bezierCurve: Bloom.move } }
+            Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.Bezier; easing.bezierCurve: Bloom.out } }
+            Behavior on scale { NumberAnimation { duration: 220; easing.type: Easing.Bezier; easing.bezierCurve: Bloom.spring } }
 
             Text {
                 anchors.centerIn: parent
@@ -252,7 +268,7 @@ Item {
             visible: waitingCircle.visible
 
             ParallelAnimation {
-                running: waitingCircle.visible
+                running: waitingCircle.visible && root.waitingCount > 0
                 loops: Animation.Infinite
                 NumberAnimation {
                     target: waitingPing; property: "scale"
@@ -273,27 +289,29 @@ Item {
         NotificationToast {}
     }
 
-    // Recompute each card's return-to-notch offset after the stack changes.
-    function syncToastOrigins() {
+    // Newest toast sits on top; older cards shift down as new ones arrive.
+    // Reads children in reverse creation order so the newest child gets y 0.
+    function layoutToasts() {
         let y = 0
-        for (let i = 0; i < toastColumn.children.length; i++) {
-            let c = toastColumn.children[i]
-            // Never retarget a card that is already retracting into the notch.
-            if (c.state_ === "closing") continue
-            if (c.originY !== undefined) c.originY = -y
+        let kids = toastColumn.children
+        for (let i = kids.length - 1; i >= 0; i--) {
+            let c = kids[i]
+            if (c.isToast !== true) continue
+            c.y = y
             y += c.height
         }
+        toastColumn.height = y
     }
 
     function openToasts() {
         return toastColumn.children.filter(function(c) {
-            return c.toString().indexOf("NotificationToast") === 0 && c.state_ === "open"
+            return c.isToast === true && c.state_ === "open"
         })
     }
 
     function closingToasts() {
         return toastColumn.children.filter(function(c) {
-            return c.toString().indexOf("NotificationToast") === 0 && c.state_ === "closing"
+            return c.isToast === true && c.state_ === "closing"
         })
     }
 
@@ -308,43 +326,60 @@ Item {
     // Release ONE queued notification per tick, and only once every retract
     // has finished. No overlap with closing cards, no batch reflow jump.
     function drainQueue() {
-        if (closingToasts().length > 0) return
+        if (closingToasts().length > 0) {
+            root.waitingCount = root.pending.length
+            if (root.pending.length > 0 && !queueTimer.running) queueTimer.start()
+            return
+        }
         let open = openToasts()
         if (open.length >= 3 || root.pending.length === 0) {
             root.waitingCount = root.pending.length
+            if (root.pending.length === 0) queueTimer.stop()
+            else if (!queueTimer.running) queueTimer.start()
             return
         }
 
-        let y = 0
-        for (let i = 0; i < open.length; i++) y += open[i].height
-
         let n = root.pending.shift()
-        toastComp.createObject(toastColumn, {
+        let t = toastComp.createObject(toastColumn, {
             notification: n,
             colors: root.colors,
-            stackIndex: open.length,
-            railWidth: Qt.binding(function() { return root.toastRailWidth }),
-            originY: -y
-        }).expired.connect(function() { Qt.callLater(function() {
-            syncToastOrigins()
+            railWidth: Qt.binding(function() { return root.toastRailWidth })
+        })
+        // Height animates during exit; relayout every frame so the cards
+        // below track the collapsing slot instead of jumping on destroy.
+        t.heightChanged.connect(root.layoutToasts)
+        t.expired.connect(function() { Qt.callLater(function() {
+            root.layoutToasts()
             updateRailWidth()
+            // If another slot is free, release the next queued toast right
+            // away instead of waiting for the periodic retry timer.
+            root.drainQueue()
         }) })
+        root.layoutToasts()
         updateRailWidth()
         root.waitingCount = root.pending.length
+        if (root.pending.length === 0) queueTimer.stop()
+        else if (!queueTimer.running) queueTimer.start()
     }
 
     function popToast(n) {
+        // Keep the live Notification alive while it sits in the queue. Without
+        // tracking, the server drops the object after its sender timeout and
+        // queued toasts later paint as an empty "Notification" fallback.
+        n.tracked = true
         root.pending.push(n)
         root.waitingCount = root.pending.length
         queueTimer.restart()
         drainQueue()
     }
 
-    // One queued notification per closed slot, but without the old 900ms wait.
+    // Release one queued notification whenever a slot is open. The timer is
+    // started explicitly (never bound to pending.length: mutating a JS array
+    // in place does not emit a change signal, which left the queue stuck).
     Timer {
         id: queueTimer
         interval: 380
-        running: root.pending.length > 0
+        running: false
         repeat: true
         onTriggered: drainQueue()
     }
@@ -401,26 +436,31 @@ Item {
             color: colors.alpha(colors.surface, 0.52)
             border.width: 1
             border.color: colors.alpha(colors.outline, 0.15)
+            // Closed resting pose, so openAnim can start from whatever pose a
+            // mid-flight close left behind without snapping to a fixed start.
+            rotation: Bloom.anchorRotate
+            opacity: 0
 
             // ESC closes any open panel (convention for all future panels)
             Keys.onEscapePressed: root.panelOpen = false
 
             transform: [
-                Translate { id: drawerSlide },
-                Scale { id: drawerScale; origin.x: drawer.width; origin.y: 0 }
+                Translate { id: drawerSlide; x: 20 },
+                Scale { id: drawerScale; xScale: Bloom.anchorScale; yScale: Bloom.anchorScale; origin.x: drawer.width; origin.y: 0 }
             ]
-            Component.onCompleted: drawerSlide.x = 20
 
             // bezier pair — open pops in with overshoot bounce (fast), close
             // hurries out the same path with no overshoot. Same curve family
-            // as the bar; Bloom.spring is the bounce.
+            // as the bar; Bloom.spring is the bounce. Neither animation pins a
+            // `from`, so interrupting one with the other continues from the
+            // current pose instead of fighting or jumping.
             ParallelAnimation {
                 id: openAnim
-                NumberAnimation { target: drawer; property: "rotation"; from: Bloom.anchorRotate; to: 0; duration: Bloom.anchor; easing.type: Easing.Bezier; easing.bezierCurve: Bloom.spring }
-                NumberAnimation { target: drawerSlide; property: "x"; from: 20; to: 0; duration: Bloom.anchor; easing.type: Easing.Bezier; easing.bezierCurve: Bloom.spring }
-                NumberAnimation { target: drawer; property: "opacity"; from: 0; to: 1; duration: Bloom.normal; easing.type: Easing.Bezier; easing.bezierCurve: Bloom.out }
-                NumberAnimation { target: drawerScale; property: "xScale"; from: Bloom.anchorScale; to: 1; duration: Bloom.anchor; easing.type: Easing.Bezier; easing.bezierCurve: Bloom.spring }
-                NumberAnimation { target: drawerScale; property: "yScale"; from: Bloom.anchorScale; to: 1; duration: Bloom.anchor; easing.type: Easing.Bezier; easing.bezierCurve: Bloom.spring }
+                NumberAnimation { target: drawer; property: "rotation"; to: 0; duration: Bloom.anchor; easing.type: Easing.Bezier; easing.bezierCurve: Bloom.spring }
+                NumberAnimation { target: drawerSlide; property: "x"; to: 0; duration: Bloom.anchor; easing.type: Easing.Bezier; easing.bezierCurve: Bloom.spring }
+                NumberAnimation { target: drawer; property: "opacity"; to: 1; duration: Bloom.normal; easing.type: Easing.Bezier; easing.bezierCurve: Bloom.out }
+                NumberAnimation { target: drawerScale; property: "xScale"; to: 1; duration: Bloom.anchor; easing.type: Easing.Bezier; easing.bezierCurve: Bloom.spring }
+                NumberAnimation { target: drawerScale; property: "yScale"; to: 1; duration: Bloom.anchor; easing.type: Easing.Bezier; easing.bezierCurve: Bloom.spring }
             }
             ParallelAnimation {
                 id: closeAnim

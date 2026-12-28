@@ -1,7 +1,10 @@
 #!/bin/bash
-# idle-toggle — toggle hypridle (lock-on-idle) on/off
-if pgrep -x hypridle >/dev/null; then
-  pkill -x hypridle
+# idle-toggle — toggle lock-on-idle without breaking video/audio inhibit.
+# Only the systemd instance owns org.freedesktop.ScreenSaver. Starting a
+# second hypridle by hand silently misses Firefox's "Playing video" lock and
+# fires the screensaver during playback.
+if systemctl --user is-active --quiet hypridle.service; then
+  systemctl --user stop hypridle.service
 else
-  setsid hypridle >/dev/null 2>&1 < /dev/null &
+  systemctl --user start hypridle.service
 fi

@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Run the patched FluxCast (ffmpeg 9: -thread_queue_size removed).
+exec python3 "$HOME/fluxcast-patched/main.py" "$@"

@@ -138,7 +138,7 @@ Item {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: Quickshell.execDetached(["sh", "-c", "pidof hypridle >/dev/null && pkill hypridle || uwsm-app -- hypridle &"])
+                    onClicked: Quickshell.execDetached([Quickshell.env("HOME") + "/.local/bin/idle-toggle"])
                 }
             }
 

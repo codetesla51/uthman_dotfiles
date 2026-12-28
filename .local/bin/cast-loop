@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# cast-loop — retry `cast` until it connects, stay attached, reconnect if it drops.
+# Stop with Ctrl-C.
+#
+# Env overrides: PEER, STABLE (s a cast must survive to count as connected),
+#                MAX_FAILS (consecutive failures before giving up), P2PDEV.
+
+PEER=${PEER:-2e:fe:e2:dd:0f:7a}
+export PEER
+LOG=$HOME/cast-loop.log
+STABLE=${STABLE:-60}
+MAX_FAILS=${MAX_FAILS:-8}
+P2PDEV=${P2PDEV:-p2p-dev-wlan0}
+CAST=$HOME/.local/bin/cast
+
+pid=""
+fails=0
+
+ts() { date '+%H:%M:%S'; }
+log() { echo "[$(ts)] $*" | tee -a "$LOG"; }
+
+p2p_ifaces() { iw dev 2>/dev/null | awk '/Interface p2p-wlan/{print $2}'; }
+
+cleanup_p2p() {
+    # Ask wpa_supplicant to drop its own groups so its state machine stays sane.
+    for dev in $(p2p_ifaces); do
+        sudo -n wpa_cli -i "$P2PDEV" p2p_group_remove "$dev" >/dev/null 2>&1
+    done
+    sudo -n wpa_cli -i "$P2PDEV" p2p_stop_find >/dev/null 2>&1
+    # After repeated failures, also clear the peer table / stale P2P state.
+    if [ "$fails" -ge 3 ]; then
+        sudo -n wpa_cli -i "$P2PDEV" p2p_flush >/dev/null 2>&1
+    fi
+    sleep 1
+    # Last resort: a group iface wpa_supplicant failed to remove.
+    for dev in $(p2p_ifaces); do
+        sudo -n iw dev "$dev" del 2>/dev/null
+    done
+    fuser -k -n tcp 7236 >/dev/null 2>&1
+}
+
+stop_all() {
+    echo
+    log "stopping"
+    [ -n "$pid" ] && kill "$pid" 2>/dev/null
+    cleanup_p2p
+    exit 0
+}
+trap stop_all INT TERM
+
+log "hunting $PEER (log: $LOG)"
+
+while true; do
+    cleanup_p2p
+
+    ALOG=$(mktemp)
+    log "attempt (consecutive fails: $fails)"
+
+    # cast `exec`s fluxcast, so $pid is the real process.
+    "$CAST" > >(tee -a "$LOG" "$ALOG") 2>&1 &
+    pid=$!
+
+    # Wait up to $STABLE seconds; bail early if cast dies.
+    for ((i = 0; i < STABLE; i++)); do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 1
+    done
+
+    if kill -0 "$pid" 2>/dev/null; then
+        # Still alive after $STABLE s = connected. Leave it running.
+        fails=0
+        log "connected (stable ${STABLE}s). Ctrl-C to stop."
+        wait "$pid"
+        rc=$?
+        log "cast ended (rc=$rc), reconnecting"
+    else
+        wait "$pid" 2>/dev/null
+        rc=$?
+        sleep 0.3   # let tee flush the attempt log
+        fails=$((fails + 1))
+        # Only this attempt's output, not the whole persistent log.
+        if grep -q 'No Wi-Fi Direct peers' "$ALOG"; then
+            log "peer absent (rc=$rc), retrying [$fails/$MAX_FAILS]"
+        else
+            log "failed (rc=$rc), retrying [$fails/$MAX_FAILS]"
+        fi
+
+        if [ "$fails" -ge "$MAX_FAILS" ]; then
+            log "giving up after $fails failures. Retrying harder won't help; check:"
+            echo "  iw dev wlan0 link          # hotspot channel vs forced ch11"
+            echo "  dmesg | grep -iE 'iwlwifi|microcode|p2p'"
+            sudo -n dmesg 2>/dev/null | grep -iE 'iwlwifi|microcode|p2p' | tail -n 15
+            rm -f "$ALOG"
+            exit 1
+        fi
+    fi
+
+    rm -f "$ALOG"
+    pid=""
+    sleep 3
+done

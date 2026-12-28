@@ -6,7 +6,9 @@
 -- re-spawn these processes. `exec-once` semantics are "run once at startup",
 -- which is exactly what the hyprland.start handler gives.
 hl.on("hyprland.start", function()
-  hl.exec_cmd("uwsm-app -- hypridle")
+  -- hypridle runs as hypridle.service. A second instance here misses the
+  -- ScreenSaver DBus name, ignores Firefox's video inhibit, and fires the
+  -- screensaver during playback.
   hl.exec_cmd("uwsm-app -- fcitx5 --disable notificationitem")
   hl.exec_cmd("/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1")
 

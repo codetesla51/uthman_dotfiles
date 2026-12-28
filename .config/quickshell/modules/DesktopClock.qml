@@ -323,43 +323,73 @@ PanelWindow {
         return Math.max(hh, mm)
     }
 
-    // Score every legal position for one layout. A position with a digit pair
-    // more than ~12% covered is effectively unreadable, so that penalty comes
-    // first; then aim for a little overlap (~9% of the box) so the subject
-    // still crosses the type, then prefer the smallest move.
+    // Worst coverage over a 4x2 cell grid laid over the glyph box. One buried
+    // quarter-cell is a digit the subject has eaten, even when the whole-box
+    // average still looks fine.
+    function cellPeak(r) {
+        var m = 0
+        for (var cy = 0; cy < 2; cy++) {
+            for (var cx = 0; cx < 4; cx++) {
+                var c = coverageFraction(r, cx * 0.25, cy * 0.5, (cx + 1) * 0.25, (cy + 1) * 0.5)
+                if (c > m) m = c
+            }
+        }
+        return m
+    }
+
+    // Readable when no digit quarter is buried and the top pair (hours in a
+    // stack, the left pair in a row) stays mostly clear, so the subject can
+    // cross the lower digits instead of swallowing the whole time.
+    function readableAt(r, stacked) {
+        if (!sat) return true
+        var top = stacked ? coverageFraction(r, 0, 0, 1, 0.5)
+                          : coverageFraction(r, 0, 0, 0.437, 1)
+        return cellPeak(r) <= 0.6 && top <= 0.3
+    }
+
+    // Score every legal position for one layout. Composition first: aim for
+    // a deliberate cross (about 27% of the box covered, centred on the
+    // subject so it crosses the middle of the digits) while no digit quarter
+    // gets buried and the top pair stays readable. Smallest move breaks ties.
     function bestSpot(gw, gh, stacked) {
         var cx = (width - gw) / 2
         var cy = (height - gh) / 2
         var lim = shiftLimits(gw, gh)
         var minSX = lim.minX, maxSX = lim.maxX
         var minSY = lim.minY, maxSY = lim.maxY
+        var subjCX = cutBBox && cutBBox.length === 4
+            ? (cutBBox[0] + cutBBox[2]) * 0.5 * width : width * 0.5
 
-        var centerRect = Qt.rect(cx, cy, gw, gh)
-        var centerCov = coverageOf(centerRect)
-        var centerPeak = zonePeak(centerRect, stacked)
-        // Nothing meaningful on the digits: stay exactly centered.
-        if (centerCov <= 0.05 && centerPeak <= 0.12)
-            return { x: 0, y: 0, cov: centerCov, peak: centerPeak, score: centerCov }
+        function scoreSpot(r, sx, sy) {
+            var cov = Math.max(0, coverageOf(r))
+            var cell = cellPeak(r)
+            var top = stacked ? coverageFraction(r, 0, 0, 1, 0.5)
+                              : coverageFraction(r, 0, 0, 0.437, 1)
+            var centerOff = Math.abs((r.x + r.width * 0.5) - subjCX) / width
+            return {
+                cov: cov, peak: zonePeak(r, stacked),
+                score: 60 * Math.max(0, cell - 0.5)
+                    + 25 * Math.max(0, top - 0.25)
+                    + 1.6 * Math.abs(cov - 0.27)
+                    + 0.8 * centerOff
+                    + 0.02 * (Math.abs(sx) + Math.abs(sy))
+            }
+        }
 
         var best = null
         for (var sy = minSY; sy <= maxSY + 0.0001; sy += 0.02) {
             for (var sx = minSX; sx <= maxSX + 0.0001; sx += 0.02) {
                 var r = Qt.rect(cx + sx * width, cy + sy * height, gw, gh)
-                var cov = coverageOf(r)
-                var peak = zonePeak(r, stacked)
-                var score = 100 * Math.max(0, peak - 0.12)
-                    + Math.abs(cov - 0.09) * 2.0
-                    + 0.01 * (Math.abs(sx) + Math.abs(sy))
-                if (best === null || score < best.score)
-                    best = { x: sx, y: sy, cov: cov, peak: peak, score: score }
+                var s = scoreSpot(r, sx, sy)
+                if (best === null || s.score < best.score)
+                    best = { x: sx, y: sy, cov: s.cov, peak: s.peak, score: s.score }
             }
         }
         // Zero can fall between the 0.02 steps; always give it a chance.
         var zr = Qt.rect(cx, cy, gw, gh)
-        var zc = coverageOf(zr), zp = zonePeak(zr, stacked)
-        var zs = 100 * Math.max(0, zp - 0.12) + Math.abs(zc - 0.09) * 2.0
-        if (best === null || zs < best.score)
-            best = { x: 0, y: 0, cov: zc, peak: zp, score: zs }
+        var zs = scoreSpot(zr, 0, 0)
+        if (best === null || zs.score < best.score)
+            best = { x: 0, y: 0, cov: zs.cov, peak: zs.peak, score: zs.score }
         return best
     }
 
@@ -424,7 +454,7 @@ PanelWindow {
     }
 
     function writeCfg(overrides) {
-        var payload = { layout: cfgLayout, overrides: overrides }
+        var payload = { v: 2, layout: cfgLayout, overrides: overrides }
         var b64 = Qt.btoa(JSON.stringify(payload))
         cfgProc.command = ["sh", "-c",
             "mkdir -p '" + Quickshell.env("HOME") + "/.config/quickshell' && " +
@@ -485,8 +515,9 @@ PanelWindow {
             var psx = Number(ov.x) || 0, psy = Number(ov.y) || 0
             var pr = Qt.rect((width - pgw) / 2 + psx * width,
                              (height - pgh) / 2 + psy * height, pgw, pgh)
-            // A pin the user placed by hand is never second-guessed.
-            if (manualPinnedFor === wallName || zonePeak(pr, pl === "stack") <= 0.18) {
+            // A pin the user placed by hand is never second-guessed; an
+            // automatic one is trusted only while it stays readable.
+            if (manualPinnedFor === wallName || readableAt(pr, pl === "stack")) {
                 autoLayout = pl
                 setBox(pgw, pgh, psx, psy)
                 if (ov.tilt !== undefined) clockTilt = Number(ov.tilt) || 0
@@ -520,10 +551,11 @@ PanelWindow {
             return
         }
 
-        // Auto: stay wide when the row is readable, otherwise the narrow
-        // stack has far more room to dodge a large subject.
+        // Auto: whichever layout composes better under the same scoring.
+        // The stack must win by a clear margin, so the wide row stays the
+        // default when both read well.
         var stack = bestSpot(stackW, stackH, true)
-        if (stack.peak + 0.03 < row.peak) {
+        if (stack.score < row.score - 0.02) {
             autoLayout = "stack"
             setBox(stackW, stackH, stack.x, stack.y)
             if (replacePin) savePlacement("stack", stack.x, stack.y)
@@ -738,7 +770,21 @@ PanelWindow {
             try { o = JSON.parse(text()) } catch (e) { o = null }
             if (o === null) return
             root.cfgLayout = typeof o.layout === "string" ? o.layout : "auto"
-            root.cfgOverrides = (o.overrides && typeof o.overrides === "object") ? o.overrides : ({})
+            var ovs = (o.overrides && typeof o.overrides === "object") ? o.overrides : ({})
+            if (typeof o.v !== "number" || o.v < 2) {
+                // v1 pins came from the dodge-first placement. Keep only
+                // hand-placed pins (they carry a tilt) and let every other
+                // wallpaper re-compose under the new scoring once.
+                var kept = {}
+                for (var k in ovs) {
+                    var e = ovs[k]
+                    if (e && typeof e === "object" && e.tilt !== undefined) kept[k] = e
+                }
+                root.cfgOverrides = kept
+                root.writeCfg(kept)
+            } else {
+                root.cfgOverrides = ovs
+            }
         }
     }
 

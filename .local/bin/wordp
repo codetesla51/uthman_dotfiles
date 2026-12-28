@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DIR="$HOME/wordpress"
+SITE="http://localhost/"
+ADMIN="http://localhost/wp-admin/"
+
+cd "$DIR"
+
+if ! systemctl is-active --quiet docker; then
+	echo "Starting Docker..."
+	systemctl start docker 2>/dev/null || sudo systemctl start docker
+fi
+
+echo "Starting WordPress..."
+docker compose up -d db wordpress phpmyadmin
+
+printf "Waiting for WordPress"
+for i in $(seq 1 60); do
+	if curl -fsS -o /dev/null "$SITE"; then
+		printf "\nPortfolio: %s\n" "$SITE"
+		printf "Admin:     %s\n" "$ADMIN"
+		break
+	fi
+
+	printf "."
+	sleep 1
+
+	if [ "$i" -eq 60 ]; then
+		printf "\nWordPress did not respond in time.\n"
+		printf "Check the logs with: cd %s && docker compose logs --tail=50 wordpress\n" "$DIR"
+		exit 1
+	fi
+done
+
+if [ "${NO_OPEN:-0}" != "1" ]; then
+	xdg-open "$SITE" >/dev/null 2>&1 &
+	xdg-open "$ADMIN" >/dev/null 2>&1 &
+fi

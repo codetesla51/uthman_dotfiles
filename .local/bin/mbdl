@@ -1,0 +1,1392 @@
+#!/usr/bin/env python3
+"""mbdl — small CLI for MovieBox search, episode listing, download and mpv playback.
+
+Uses the same signed API requests as MovieBox-TUI (public source), with direct
+video URLs from the resource endpoint and DASH/MP4 streams from play-info.
+"""
+import argparse
+import base64
+import concurrent.futures as futures
+import configparser
+import glob
+import hashlib
+import hmac
+import json
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+from collections import deque
+
+try:
+    import requests
+except Exception as e:  # pragma: no cover
+    sys.exit("mbdl: python requests is required (%s)" % e)
+
+VERSION = "0.1.0"
+HOSTS = [
+    "https://api6.aoneroom.com",
+    "https://api5.aoneroom.com",
+    "https://api4.aoneroom.com",
+    "https://api4sg.aoneroom.com",
+    "https://api3.aoneroom.com",
+    "https://api6sg.aoneroom.com",
+    "https://api.inmoviebox.com",
+]
+RETRY_STATUS = {406, 407, 429, 500, 502, 503, 504}
+SECRET = bytes([
+    0xef, 0xa8, 0x91, 0x97, 0x4e, 0xec, 0xd3, 0x14, 0x8d, 0xf6, 0x3a, 0xa6,
+    0x11, 0x60, 0x2d, 0xef, 0xd1, 0x01, 0x25, 0x9b, 0xa5, 0x21, 0x02, 0x2c,
+    0x57, 0xae, 0x05, 0x66, 0xbd, 0x8e,
+])
+STOCK_CERT = "03d4b741632d136bc23e2de4c6adcdb7712f1980b619c183221801730bbd0410"
+BUILD_SALT = "oneroom"
+STREAM_REFERER = "https://sportslive.wine"
+TUI_SESSION = os.path.expanduser("~/.cache/moviebox-tui/moviebox_session.bin")
+OWN_CACHE = os.path.expanduser("~/.cache/mbdl")
+OWN_SESSION = os.path.join(OWN_CACHE, "session.json")
+DEFAULT_OUT = os.path.expanduser("~/Downloads/MovieBox-TUI")
+
+_lock = threading.Lock()
+
+
+def md5hex(b):
+    return hashlib.md5(b).hexdigest()
+
+
+def random_hex(n):
+    return "".join(random.choice("0123456789abcdef") for _ in range(n))
+
+
+def make_identity():
+    android = random.choice([
+        ("9", "PQ3A.190605.03081104"),
+        ("10", "QP1A.191005.007.A3"),
+        ("11", "RP1A.200720.011"),
+        ("12", "S1B.220414.015"),
+        ("13", "TQ2A.230405.003"),
+    ])
+    device = random.choice([
+        ("23078RKD5C", "Redmi"), ("2201117TY", "Redmi"), ("2201117TG", "Redmi"),
+        ("22101316G", "Redmi"), ("21121210G", "Redmi"), ("M2012K11AG", "Redmi"),
+        ("M2007J20CG", "Redmi"),
+    ])
+    vc = random.choice([50020117, 50020118, 50020119, 50020120, 50020121])
+    net = random.choice(["NETWORK_WIFI", "NETWORK_MOBILE"])
+    tz = random.choice(["Asia/Kolkata", "Asia/Shanghai", "Asia/Tokyo", "America/New_York", "Europe/London"])
+    gaid = "-".join(random_hex(n) for n in (8, 4, 4, 4, 12))
+    ua = ("com.community.oneroom/%d (Linux; U; Android %s; en_US; %s; Build/%s; "
+          "Cronet/135.0.7012.3)" % (vc, android[0], device[0], android[1]))
+    info = {
+        "package_name": "com.community.oneroom", "version_name": "4.0.01.0813.03",
+        "version_code": vc, "os": "android", "os_version": android[0], "install_ch": "ps",
+        "device_id": random_hex(32), "install_store": "ps", "gaid": gaid, "brand": device[1],
+        "model": device[0], "system_language": "en", "net": net, "region": "US",
+        "timezone": tz, "sp_code": "40401", "X-Play-Mode": "2",
+    }
+    ip = "%s.%d.%d" % (
+        random.choice(["103.241", "49.36", "117.195", "106.198", "122.162", "157.32",
+                       "182.70", "103.58", "27.60", "59.90"]),
+        random.randint(1, 253), random.randint(1, 253),
+    )
+    return ua, info, ip
+
+
+UA, CLIENT_INFO, SPOOF_IP = make_identity()
+
+
+def signed_headers(method, url, body, token):
+    ts = int(time.time() * 1000)
+    accept = "application/json"
+    ctype = "application/json"
+    client_token = "%d,%s" % (ts, md5hex(str(ts)[::-1].encode()))
+    if body is None:
+        body_hash, body_len = "", ""
+    else:
+        raw = body.encode()
+        body_hash, body_len = md5hex(raw[:102400]), str(len(raw))
+    parts = urllib.parse.urlsplit(url)
+    groups = {}
+    for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True):
+        groups.setdefault(k, []).append(v)
+    query = "&".join("%s=%s" % (k, v) for k in sorted(groups) for v in groups[k])
+    canon_url = parts.path + (("?" + query) if query else "")
+    canon = "\n".join([method.upper(), accept, ctype, body_len, str(ts), body_hash, canon_url])
+    sig = base64.b64encode(hmac.new(SECRET, canon.encode(), hashlib.md5).digest()).decode()
+    stamp = "%d%03d000%03d" % (ts // 1000, ts % 1000, random.randrange(1000))
+    build = "%s.%s" % (stamp, md5hex((STOCK_CERT + BUILD_SALT + stamp).encode()))
+    info = dict(CLIENT_INFO)
+    info["X-Client-Build"] = build
+    headers = {
+        "User-Agent": UA, "Accept": accept, "Content-Type": ctype, "Connection": "keep-alive",
+        "x-client-token": client_token, "x-tr-signature": "%d|2|%s" % (ts, sig),
+        "x-client-build": build, "x-client-info": json.dumps(info, separators=(",", ":")),
+        "x-client-status": "0", "x-forwarded-for": SPOOF_IP,
+    }
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    return headers
+
+
+def find_tui_token():
+    try:
+        data = open(TUI_SESSION, "rb").read()
+        m = re.search(rb"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", data)
+        return m.group(0).decode() if m else None
+    except OSError:
+        return None
+
+
+def token_valid(tok):
+    if not tok:
+        return False
+    try:
+        payload = tok.split(".")[1]
+        payload += "=" * (-len(payload) % 4)
+        obj = json.loads(base64.urlsafe_b64decode(payload))
+        exp = obj.get("exp")
+        return exp is None or int(exp) > time.time() + 30
+    except Exception:
+        return False
+
+
+class APIError(Exception):
+    pass
+
+
+class MovieBox:
+    def __init__(self):
+        self.host_idx = 0
+        self.token = None
+        self._load_token()
+
+    def _load_token(self):
+        for candidate in (find_tui_token(), self._read_own_token()):
+            if token_valid(candidate):
+                self.token = candidate
+                return
+        self.token = None
+
+    def _read_own_token(self):
+        try:
+            return json.load(open(OWN_SESSION)).get("token")
+        except Exception:
+            return None
+
+    def _save_token(self, tok, uid=None):
+        try:
+            os.makedirs(OWN_CACHE, exist_ok=True)
+            json.dump({"token": tok, "uid": uid, "saved": int(time.time())}, open(OWN_SESSION, "w"))
+        except OSError:
+            pass
+
+    def _login(self):
+        path = "/wefeed-mobile-bff/user-api/visitor-login"
+        body = "{}"
+        last = None
+        for i in range(len(HOSTS)):
+            idx = (self.host_idx + i) % len(HOSTS)
+            url = HOSTS[idx] + path
+            try:
+                r = requests.post(url, data=body,
+                                  headers=signed_headers("POST", url, body, None), timeout=(4, 12))
+            except requests.RequestException as e:
+                last = str(e)
+                continue
+            if r.status_code != 200:
+                last = "HTTP %s" % r.status_code
+                continue
+            try:
+                payload = r.json()
+            except ValueError:
+                last = "bad JSON"
+                continue
+            data = payload.get("data", payload)
+            tok = data.get("token")
+            if tok:
+                self.token = tok
+                self._save_token(tok, data.get("uid") or data.get("userId"))
+                self.host_idx = idx
+                return
+            last = "no token in login response"
+        raise APIError("could not obtain MovieBox session: %s" % last)
+
+    def _ensure_token(self):
+        with _lock:
+            if not token_valid(self.token):
+                self._load_token()
+            if not self.token or not token_valid(self.token):
+                self._login()
+            return self.token
+
+    def _refresh(self, bad_token):
+        with _lock:
+            if self.token == bad_token:
+                self.token = None
+                self._login()
+
+    def request(self, method, path, body_obj=None):
+        body = json.dumps(body_obj, separators=(",", ":")) if body_obj is not None else None
+        refreshed = False
+        while True:
+            token = self._ensure_token()
+            last_err = None
+            last_status = None
+            start = self.host_idx
+            for i in range(len(HOSTS)):
+                idx = (start + i) % len(HOSTS)
+                url = HOSTS[idx] + path
+                headers = signed_headers(method, url, body, token)
+                try:
+                    if method == "POST":
+                        r = requests.post(url, data=body, headers=headers, timeout=(4, 15))
+                    else:
+                        r = requests.get(url, headers=headers, timeout=(4, 15))
+                except requests.RequestException as e:
+                    last_err = str(e)
+                    self.host_idx = (idx + 1) % len(HOSTS)
+                    continue
+                status = r.status_code
+                last_status = status
+                if status in (401, 403) and not refreshed:
+                    self._refresh(token)
+                    refreshed = True
+                    break
+                if status in RETRY_STATUS:
+                    last_err = "HTTP %d" % status
+                    self.host_idx = (idx + 1) % len(HOSTS)
+                    continue
+                if status != 200:
+                    try:
+                        msg = r.json().get("message") or r.text[:120]
+                    except Exception:
+                        msg = r.text[:120]
+                    raise APIError("HTTP %d: %s" % (status, msg))
+                try:
+                    payload = r.json()
+                except ValueError:
+                    last_err = "invalid JSON from %s" % url
+                    self.host_idx = (idx + 1) % len(HOSTS)
+                    continue
+                self.host_idx = idx
+                if isinstance(payload, dict) and "data" in payload:
+                    if payload.get("code") not in (0, None) and not payload.get("data"):
+                        raise APIError("API error: %s" % payload.get("message"))
+                    payload = payload["data"]
+                # capture refreshed session if the server sends x-user
+                return payload
+            if last_status in (401, 403) and not refreshed:
+                continue
+            raise APIError(last_err or ("HTTP %s" % last_status or "all MovieBox hosts failed"))
+
+    def search(self, query, page=1):
+        return self.request("POST", "/wefeed-mobile-bff/subject-api/search/v2",
+                            {"keyword": query, "page": page, "perPage": 15, "subjectType": 0})
+
+    def details(self, sid):
+        return self.request("GET", "/wefeed-mobile-bff/subject-api/get?subjectId=" + q(sid))
+
+    def seasons(self, sid):
+        data = self.request("GET", "/wefeed-mobile-bff/subject-api/season-info?subjectId=" + q(sid))
+        out = []
+        for s in data.get("seasons") or []:
+            try:
+                se = int(s.get("se"))
+                mx = int(s.get("maxEp") or 0)
+            except (TypeError, ValueError):
+                continue
+            out.append({"season": se, "max_ep": mx})
+        return out
+
+    def episode_streams(self, sid, season, episode, is_series=True):
+        if is_series:
+            rpath = ("/wefeed-mobile-bff/subject-api/resource/v2?subjectId=%s&page=1&perPage=20&all=0"
+                     "&startPosition=1&endPosition=1&pagerMode=2&resolution=0&se=%d&epFrom=%d&epTo=%d"
+                     "&isVip=true") % (q(sid), season, episode, episode)
+            ppath = "/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=%s&se=%d&ep=%d" % (q(sid), season, episode)
+        else:
+            rpath = ("/wefeed-mobile-bff/subject-api/resource/v2?subjectId=%s&page=1&perPage=20&all=0"
+                     "&startPosition=1&endPosition=1&pagerMode=2&resolution=0&se=0&epFrom=0&epTo=0"
+                     "&isVip=true") % q(sid)
+            ppath = "/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=" + q(sid)
+        return rpath, ppath
+
+    def captions(self, sid, resource_id):
+        return self.request("GET", "/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=%s&resourceId=%s"
+                            % (q(sid), q(resource_id)))
+
+
+def q(s):
+    return urllib.parse.quote(str(s), safe="")
+
+
+def clean_title(raw):
+    if not raw:
+        return ""
+    t = raw.strip()
+    # strip leading [TAG] prefixes
+    while t.startswith("["):
+        p = t.find("]")
+        if p < 0:
+            break
+        rest = t[p + 1:].strip()
+        if not rest:
+            break
+        t = rest
+    # trailing " S16", " S1-S9", " Season 2", " (2021)" only if year-ish? keep real years in titles? drop simple
+    t = re.sub(r"\s+S\d+(?:\s*-\s*S?\d+)?\s*$", "", t, flags=re.I)
+    t = re.sub(r"\s+Season\s+\d+(?:\s*-\s*\d+)?\s*$", "", t, flags=re.I)
+    return t.strip(" -:_.")
+
+
+def norm(s):
+    s = s.lower()
+    s = re.sub(r"[^a-z0-9]+", " ", s)
+    return " ".join(s.split())
+
+
+def type_name(st):
+    try:
+        st = int(st)
+    except (TypeError, ValueError):
+        return "other"
+    if st == 2:
+        return "series"
+    if st == 1:
+        return "movie"
+    return "other"
+
+
+def api_client():
+    return MovieBox()
+
+
+def search_clean(mb, query):
+    data = mb.search(query)
+    raw = []
+    for block in data.get("results") or []:
+        for s in block.get("subjects") or []:
+            st = type_name(s.get("subjectType"))
+            if st == "other":
+                continue
+            raw.append({
+                "id": str(s.get("subjectId")), "raw_title": s.get("title") or "",
+                "title": clean_title(s.get("title") or ""), "type": st,
+                "date": s.get("releaseDate") or "", "raw": s,
+            })
+    seen = set()
+    out = []
+    for item in raw:
+        if item["id"] in seen:
+            continue
+        seen.add(item["id"])
+        out.append(item)
+    return out
+
+
+def details_brief(mb, sid, fallback=None):
+    try:
+        d = mb.details(sid)
+    except Exception:
+        d = None
+    if not d:
+        if fallback:
+            return {
+                "subjectId": sid, "title": fallback.get("title") or "",
+                "subjectType": 2 if fallback.get("type") == "series" else 1,
+                "releaseDate": fallback.get("date") or "", "description": "",
+                "imdbRatingValue": "", "seNum": None,
+            }
+        raise APIError("details fetch failed for %s" % sid)
+    st = type_name(d.get("subjectType") or d.get("stype"))
+    return {
+        "subjectId": str(d.get("subjectId") or sid),
+        "title": clean_title(d.get("title") or (fallback or {}).get("title") or ""),
+        "subjectType": 2 if st == "series" else 1, "type": st,
+        "releaseDate": d.get("releaseDate") or "", "description": d.get("description") or "",
+        "imdbRatingValue": d.get("imdbRatingValue") or "", "seNum": d.get("seNum"),
+        "raw": d,
+    }
+
+
+def year_of(s):
+    m = re.match(r"(\d{4})", str(s or ""))
+    return int(m.group(1)) if m else None
+
+
+def resolve_title(mb, query, year=None, want=None, season=None, fast=False):
+    """Return details dict for the best matching title. query may be numeric subject id."""
+    query = query.strip()
+    if re.fullmatch(r"\d{6,}", query):
+        return details_brief(mb, query)
+    results = search_clean(mb, query)
+    if not results:
+        raise APIError("no results for %r" % query)
+    nq = norm(query)
+
+    def sc(item):
+        nt = norm(item["title"])
+        s = 0
+        if nt == nq:
+            s += 100
+        elif nt.startswith(nq) or nq.startswith(nt):
+            s += 70
+        elif nq in nt or nt in nq:
+            s += 50
+        else:
+            qs = set(nq.split())
+            ts = set(nt.split())
+            if qs and ts:
+                s += int(40 * len(qs & ts) / max(len(qs), len(ts)))
+        if want == "series":
+            s += 15 if item["type"] == "series" else 0
+        if want == "movie":
+            s += 5 if item["type"] == "movie" else 0
+        if season and item["type"] == "series":
+            s += 3
+        return s
+
+    scored = sorted(results, key=sc, reverse=True)
+    if fast:
+        best = scored[0]
+        return details_brief(mb, best["id"], best)
+    top_score = sc(scored[0])
+    shortlist = [x for x in scored[:5] if sc(x) >= top_score - 25]
+    with futures.ThreadPoolExecutor(max_workers=min(5, len(shortlist))) as ex:
+        details_list = list(ex.map(lambda x: details_brief(mb, x["id"], x), shortlist))
+
+    def score_details(d):
+        nt = norm(d["title"])
+        s = 0
+        if nt == nq:
+            s += 100
+        elif nt.startswith(nq) or nq.startswith(nt):
+            s += 70
+        elif nq in nt or nt in nq:
+            s += 50
+        else:
+            qs, ts = set(nq.split()), set(nt.split())
+            if qs and ts:
+                s += int(40 * len(qs & ts) / max(len(qs), len(ts)))
+        if want == "series":
+            s += 20 if d["subjectType"] == 2 else -100
+        elif want == "movie":
+            s += 5 if d["subjectType"] == 1 else 0
+        if year:
+            y = year_of(d["releaseDate"])
+            if y == year:
+                s += 80
+            elif y is not None:
+                s -= 40
+        if season and d["subjectType"] == 2:
+            try:
+                sn = int(d.get("seNum") or 0)
+                if sn and sn < season:
+                    s -= 30
+            except Exception:
+                pass
+        return s
+
+    details_list.sort(key=score_details, reverse=True)
+    return details_list[0]
+
+
+def parse_episode_spec(text):
+    """Extract SxxEyy from end of text. Returns (title, season, episode)."""
+    m = re.search(r"(?:^|[\s._-])(?:[Ss](\d{1,3})\s*[._-]?\s*[Ee](\d{1,3})|(\d{1,3})\s*[xX]\s*(\d{1,4}))\s*$", text)
+    if not m:
+        return text.strip(), None, None
+    se = int(m.group(1) or m.group(3))
+    ep = int(m.group(2) or m.group(4))
+    title = text[:m.start()].strip(" -._")
+    return title, se, ep
+
+
+def human_size(n):
+    if n is None:
+        return "?"
+    n = float(n)
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return ("%.1f %s" % (n, unit)) if unit != "B" else ("%d B" % n)
+        n /= 1024.0
+
+
+def make_base_headers(cookie=None):
+    # No Referer: MovieBox's direct CDN links answer 429 when a Referer is sent.
+    h = {"User-Agent": UA}
+    if cookie:
+        h["Cookie"] = cookie
+    return h
+
+
+def clean_cookie(cookie):
+    if not cookie:
+        return ""
+    return "; ".join(x.strip() for x in cookie.rstrip(";").split(";") if x.strip())
+
+
+def parse_res_list(vals):
+    out = []
+    for v in vals or []:
+        if isinstance(v, (int, float)):
+            out.append(int(v))
+        elif isinstance(v, str):
+            for part in re.split(r"[,\s]+", v.strip()):
+                if part.isdigit():
+                    out.append(int(part))
+                elif part.lower().endswith("p") and part[:-1].isdigit():
+                    out.append(int(part[:-1]))
+    return sorted(set(x for x in out if x > 0))
+
+
+def parse_candidates(resource_data, play_data, is_series=True):
+    cands = []
+    seen = set()
+
+    def add(c):
+        key = (c["kind"], c["url"].split("?")[0], c.get("size"))
+        if key in seen:
+            return
+        seen.add(key)
+        cands.append(c)
+
+    rlist = resource_data.get("list") if isinstance(resource_data, dict) else None
+    for it in rlist or []:
+        url = it.get("resourceLink") or it.get("url")
+        if not url or not str(url).startswith("http"):
+            continue
+        if "aoneroom.com/other" in url:
+            continue
+        res = 0
+        try:
+            res = int(it.get("resolution") or 0)
+        except (TypeError, ValueError):
+            res = 0
+        if not res:
+            m = re.search(r"[_ -](\d{3,4})[pP]\b", str(it.get("title") or ""))
+            res = int(m.group(1)) if m else 0
+        size = None
+        try:
+            size = int(it.get("size")) if it.get("size") not in (None, "") else None
+        except (TypeError, ValueError):
+            size = None
+        try:
+            res_list = [res] if res else []
+            add({
+                "kind": "direct", "res": res, "res_list": res_list, "size": size,
+                "codec": it.get("codecName") or "", "source": it.get("uploadBy") or "resource",
+                "url": url, "title": it.get("title") or "",
+                "headers": make_base_headers(), "cookie": "", "format": "MP4",
+            })
+        except Exception:
+            pass
+
+    pdata = play_data if isinstance(play_data, dict) else {}
+    title = pdata.get("title") or ""
+    for s in pdata.get("streams") or []:
+        url = s.get("url")
+        if not url or not str(url).startswith("http"):
+            continue
+        if "aoneroom.com/other" in url:
+            continue
+        cookie = clean_cookie(s.get("signCookie") or "")
+        reslist = parse_res_list([s.get("resolutions")])
+        if not reslist:
+            reslist = parse_res_list([pdata.get("displayResolutions")])
+        try:
+            size = int(s.get("size")) if s.get("size") not in (None, "") else None
+        except (TypeError, ValueError):
+            size = None
+        fmt = str(s.get("format") or "").upper()
+        low = url.split("?")[0].lower()
+        is_dash = fmt in ("DASH", "HLS") or low.endswith((".mpd", ".m3u8"))
+        res = max(reslist) if reslist else 0
+        add({
+            "kind": "dash" if is_dash else "direct",
+            "res": res, "res_list": reslist or ([res] if res else []), "size": size,
+            "codec": s.get("codecName") or "", "source": "MovieBox CDN",
+            "url": url, "title": title, "headers": make_base_headers(cookie or None),
+            "cookie": cookie, "format": fmt or ("DASH" if is_dash else "MP4"),
+        })
+
+    if is_series:
+        titles = [pdata.get("title") or ""] + [c.get("title") or "" for c in cands]
+        for t in titles:
+            ct = clean_title(t)
+            if ct and not re.search(r"[_ -]\d{3,4}[pP]$", ct):
+                ts = ct
+                break
+        else:
+            ts = clean_title(title) or (clean_title(cands[0]["title"]) if cands else "")
+    else:
+        ts = clean_title(title) or ""
+    return cands, ts
+
+
+def fetch_candidates(mb, d, season=None, episode=None):
+    is_series = d["subjectType"] == 2
+    if is_series:
+        rpath, ppath = mb.episode_streams(d["subjectId"], season, episode, True)
+    else:
+        rpath, ppath = mb.episode_streams(d["subjectId"], 0, 0, False)
+    res_err = play_err = None
+    resource_data = play_data = None
+    with futures.ThreadPoolExecutor(max_workers=2) as ex:
+        fr = ex.submit(mb.request, "GET", rpath)
+        fp = ex.submit(mb.request, "GET", ppath)
+        try:
+            resource_data = fr.result()
+        except Exception as e:
+            res_err = e
+        try:
+            play_data = fp.result()
+        except Exception as e:
+            play_err = e
+    # fallback resource listing for movies/older episodes
+    if not (isinstance(resource_data, dict) and resource_data.get("list")):
+        try:
+            if is_series:
+                fb = mb.request("GET", "/wefeed-mobile-bff/subject-api/resource?subjectId=%s&se=%d&ep=%d&page=1&perPage=20" % (q(d["subjectId"]), season, episode))
+            else:
+                fb = mb.request("GET", "/wefeed-mobile-bff/subject-api/resource?subjectId=%s&page=1&perPage=20" % q(d["subjectId"]))
+            if isinstance(fb, dict) and fb.get("list"):
+                resource_data = fb
+        except Exception:
+            pass
+    cands, ep_title = parse_candidates(resource_data or {}, play_data or {}, is_series)
+    if not cands:
+        msgs = []
+        if res_err:
+            msgs.append("resource: %s" % res_err)
+        if play_err:
+            msgs.append("play-info: %s" % play_err)
+        raise APIError("no streams found for %s%s (%s)" % (
+            d["title"], (" S%02dE%02d" % (season, episode)) if is_series else "", "; ".join(msgs) or "empty"))
+    return cands, ep_title, play_data or {}
+
+
+def parse_quality(s):
+    v = str(s or "480").strip().lower()
+    if v in ("best", "highest", "max", "quality"):
+        return "best"
+    if v in ("small", "smallest", "worst", "low", "lowest", "data", "saver"):
+        return "small"
+    if v.endswith("p"):
+        v = v[:-1]
+    if v.replace(".", "").isdigit():
+        return int(float(v))
+    raise ValueError("invalid quality %r (use 480, 360, best, small)" % s)
+
+
+def nearest_res(avail, target):
+    if not avail:
+        return 0
+    return min(avail, key=lambda r: (abs(r - target), r))
+
+
+def plan_candidates(cands, quality, source="any"):
+    pools = [c for c in cands if source == "any" or c["kind"] == source]
+    if not pools:
+        raise APIError("no candidates of kind %s (available: %s)" % (
+            source, ", ".join(sorted(set(c["kind"] for c in cands)))))
+    plans = []
+    for c in pools:
+        avail = c.get("res_list") or ([c["res"]] if c.get("res") else [])
+        if not avail:
+            avail = [0]
+        if isinstance(quality, int):
+            eff = nearest_res(avail, quality) if c["kind"] == "dash" else (c["res"] or avail[0])
+        elif quality == "best":
+            eff = max(avail)
+        else:  # small
+            eff = min(avail)
+        sel = eff if c["kind"] == "dash" else None
+        size = c.get("size") or (1 << 60)
+        if isinstance(quality, int):
+            key = (abs(eff - quality) if eff else 9999, 0 if c["kind"] == "direct" else 1, size)
+        elif quality == "best":
+            key = (-eff, size, 0 if c["kind"] == "direct" else 1)
+        else:
+            key = (size, eff, 0 if c["kind"] == "direct" else 1)
+        plans.append({"cand": c, "eff": eff, "sel_res": sel, "key": key})
+    plans.sort(key=lambda p: p["key"])
+    return plans
+
+
+def safe_name(s):
+    s = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", s)
+    s = re.sub(r"\s+", " ", s).strip(" .")
+    return s or "Untitled"
+
+
+def dest_path(d, season, episode, out_dir, ep_title=None):
+    base = os.path.expanduser(out_dir) if out_dir else DEFAULT_OUT
+    show = safe_name(d["title"])
+    if d["subjectType"] == 2:
+        folder = os.path.join(base, "Series", show, "Season %d" % season)
+        name = "%s - S%02dE%02d.mp4" % (show, season, episode)
+    else:
+        folder = os.path.join(base, "Movies")
+        y = year_of(d.get("releaseDate"))
+        name = "%s (%d).mp4" % (show, y) if y else "%s.mp4" % show
+    return os.path.join(folder, name)
+
+
+def resolve_target(mb, title, season=None, episode=None, year=None, out_dir=None):
+    want = "series" if season is not None else None
+    d = resolve_title(mb, title, year=year, want=want, season=season)
+    is_series = d["subjectType"] == 2
+    if is_series:
+        if season is None or episode is None:
+            raise APIError("%s is a series - add an episode, e.g. S01E02" % d["title"])
+        seasons = mb.seasons(d["subjectId"])
+        max_ep = next((s["max_ep"] for s in seasons if s["season"] == season), None)
+        if max_ep is None:
+            raise APIError("season %d not found for %s (available: %s)" % (
+                season, d["title"], ", ".join(str(s["season"]) for s in seasons)))
+        if max_ep and episode > max_ep:
+            raise APIError("S%02dE%02d not found for %s (season %d has %d episodes)" % (
+                season, episode, d["title"], season, max_ep))
+    else:
+        if season is not None:
+            raise APIError("%s is a movie, not a series (remove S%02dE%02d)" % (d["title"], season, episode))
+    return d, is_series
+
+
+def stream_headers_for(cand):
+    h = dict(cand.get("headers") or make_base_headers())
+    return h
+
+
+def _download_direct_once(url, headers, dest, part, expected_size=None, label=""):
+    existing = os.path.getsize(part) if os.path.exists(part) else 0
+    hdrs = dict(headers)
+    if existing:
+        hdrs["Range"] = "bytes=%d-" % existing
+    r = requests.get(url, headers=hdrs, stream=True, timeout=(8, 60))
+    try:
+        if r.status_code == 416:
+            if existing:
+                os.replace(part, dest)
+                return existing
+            raise APIError("HTTP 416")
+        if r.status_code not in (200, 206):
+            raise APIError("HTTP %d" % r.status_code)
+        if r.status_code == 200 and existing:
+            existing = 0
+        clen = r.headers.get("Content-Length")
+        try:
+            clen = int(clen) if clen is not None else None
+        except ValueError:
+            clen = None
+        total = (existing + clen) if (r.status_code == 206 and clen is not None) else (clen if clen is not None else expected_size)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        mode = "ab" if (existing and r.status_code == 206) else "wb"
+        written = existing if mode == "ab" else 0
+        start = time.time()
+        last = 0.0
+        with open(part, mode) as f:
+            for chunk in r.iter_content(128 * 1024):
+                if not chunk:
+                    continue
+                f.write(chunk)
+                written += len(chunk)
+                now = time.time()
+                if now - last > 0.4:
+                    last = now
+                    pct = (" %.1f%%" % (100.0 * written / total)) if total else ""
+                    spd = written - existing
+                    rate = spd / max(now - start, 0.01)
+                    sys.stderr.write("\r[%s] %s / %s%s  %s/s" % (
+                        label or "direct", human_size(written), human_size(total), pct, human_size(rate)))
+                    sys.stderr.flush()
+        sys.stderr.write("\n")
+        if total and written < total:
+            raise APIError("incomplete download (%d of %d bytes)" % (written, total))
+        os.replace(part, dest)
+        return written
+    finally:
+        r.close()
+
+
+def download_direct(url, headers, dest, part, expected_size=None, label="", retries=4):
+    """Download with resume; retries the same URL on stalls/read timeouts."""
+    last = None
+    for attempt in range(retries):
+        try:
+            return _download_direct_once(url, headers, dest, part, expected_size, label)
+        except KeyboardInterrupt:
+            raise
+        except APIError as e:
+            msg = str(e)
+            if msg.startswith("HTTP 4") and not msg.startswith("HTTP 416"):
+                raise
+            last = e
+        except requests.RequestException as e:
+            last = e
+        if attempt + 1 < retries:
+            sys.stderr.write("\nRetrying same link (resume) in %ds...\n" % (attempt + 1))
+            time.sleep(attempt + 1)
+    raise last if last else APIError("download failed")
+
+
+def download_dash(url, headers, dest, sel_res=None, label="dash"):
+    if not shutil.which("yt-dlp"):
+        raise APIError("yt-dlp not found (needed for DASH streams)")
+    folder = os.path.dirname(dest)
+    os.makedirs(folder, exist_ok=True)
+    base = os.path.basename(dest)
+    tmp_prefix = os.path.join(folder, "." + base + ".dl")
+    out_tpl = tmp_prefix + ".%(ext)s"
+    cmd = [
+        "yt-dlp", "--newline", "--no-color", "--no-warnings", "--no-playlist",
+        "--retries", "3", "--fragment-retries", "3", "--socket-timeout", "20",
+        "--concurrent-fragments", os.environ.get("MB_FRAGMENTS", "4"), "--merge-output-format", "mp4",
+        "--add-header", "User-Agent: " + (headers.get("User-Agent") or UA),
+    ]
+    cookie = headers.get("Cookie")
+    if cookie:
+        cmd += ["--add-header", "Cookie: " + cookie]
+    if sel_res:
+        cmd += ["-f", "bv*[height<=%d]+ba/b[height<=%d]/b" % (sel_res, sel_res)]
+    else:
+        cmd += ["-f", "bv*+ba/b"]
+    cmd += ["-o", out_tpl, url]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    tail = deque(maxlen=12)
+    try:
+        for line in proc.stdout:
+            line = line.rstrip("\n")
+            if line.startswith("[download]") or "%" in line or line.lower().startswith("error"):
+                sys.stderr.write("\r[%s] %s" % (label, line[:160]))
+                sys.stderr.flush()
+            tail.append(line)
+        rc = proc.wait()
+    except KeyboardInterrupt:
+        proc.terminate()
+        raise
+    sys.stderr.write("\n")
+    if rc != 0:
+        raise APIError("yt-dlp failed (code %d): %s" % (rc, " | ".join(list(tail)[-3:])))
+    outputs = [p for p in glob.glob(tmp_prefix + ".*")
+               if not p.endswith((".part", ".ytdl")) and "Frag" not in os.path.basename(p)]
+    outputs = sorted(outputs, key=os.path.getsize, reverse=True)
+    if not outputs:
+        raise APIError("yt-dlp finished but no output file was found")
+    out = outputs[0]
+    for extra in outputs[1:]:
+        try:
+            os.remove(extra)
+        except OSError:
+            pass
+    os.replace(out, dest)
+    return os.path.getsize(dest)
+
+
+def parse_sub_langs(value):
+    if not value:
+        return []
+    return [x.strip() for x in str(value).split(",") if x.strip()]
+
+
+def resource_id_for(mb, d, season, episode):
+    is_series = d["subjectType"] == 2
+
+    def pick(data):
+        for it in (data or {}).get("list") or []:
+            rid = it.get("resourceId")
+            if rid and str(rid) not in ("0", "None"):
+                return str(rid)
+        return None
+
+    rpath, _ = mb.episode_streams(d["subjectId"], season or 0, episode or 0, is_series)
+    try:
+        rid = pick(mb.request("GET", rpath))
+    except Exception:
+        rid = None
+    if rid:
+        return rid
+    if is_series:
+        fb = "/wefeed-mobile-bff/subject-api/resource?subjectId=%s&se=%d&ep=%d&page=1&perPage=20" % (
+            q(d["subjectId"]), season or 0, episode or 0)
+    else:
+        fb = "/wefeed-mobile-bff/subject-api/resource?subjectId=%s&page=1&perPage=20" % q(d["subjectId"])
+    try:
+        rid = pick(mb.request("GET", fb))
+    except Exception:
+        rid = None
+    if not rid:
+        raise APIError("no resource id for subtitles")
+    return rid
+
+
+def fetch_caption_list(mb, d, season, episode):
+    rid = resource_id_for(mb, d, season, episode)
+    data = mb.captions(d["subjectId"], rid)
+    caps = data.get("extCaptions") or data.get("list") or []
+    return caps
+
+
+def pick_caption(caps, lang):
+    low = str(lang).lower()
+    for c in caps:
+        if str(c.get("lan") or "").lower() == low:
+            return c
+    for c in caps:
+        if str(c.get("lanName") or "").lower() == low:
+            return c
+    avail = ", ".join(str(c.get("lan") or c.get("lanName") or "?") for c in caps)
+    raise APIError("no %s subtitle (available: %s)" % (lang, avail or "none"))
+
+
+def save_caption(cap, dest_base, lang):
+    url = cap.get("url") or cap.get("urlLink")
+    if not url:
+        raise APIError("subtitle has no URL")
+    r = requests.get(url, headers={"User-Agent": UA}, timeout=(8, 30))
+    if r.status_code != 200:
+        raise APIError("subtitle HTTP %d" % r.status_code)
+    path = "%s.%s.srt" % (dest_base, lang)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".part"
+    with open(tmp, "wb") as f:
+        f.write(r.content)
+    os.replace(tmp, path)
+    return path, len(r.content)
+
+
+def attach_subtitles(mb, d, season, episode, dest, langs, info):
+    try:
+        caps = fetch_caption_list(mb, d, season, episode)
+        base = os.path.splitext(dest)[0]
+        got = []
+        for lang in langs:
+            cap = pick_caption(caps, lang)
+            path, n = save_caption(cap, base, lang)
+            got.append({"lang": lang, "path": path, "size": n})
+            sys.stderr.write("Saved subtitle %s (%s)\n" % (path, human_size(n)))
+        info["subtitles"] = got
+    except Exception as e:
+        info["subtitles_error"] = str(e)
+        sys.stderr.write("Subtitle warning: %s\n" % e)
+    return info
+
+
+def prepare_subtitle_file(mb, d, season, episode, lang):
+    caps = fetch_caption_list(mb, d, season, episode)
+    cap = pick_caption(caps, lang)
+    base = os.path.join(OWN_CACHE, "subs", "%s_s%d_e%d" % (d["subjectId"], season or 0, episode or 0))
+    path, _ = save_caption(cap, base, lang)
+    return path
+
+
+def do_download(mb, d, season, episode, plans, out_dir, force=False, json_out=False, sub_langs=None):
+    dest = dest_path(d, season, episode, out_dir)
+    if os.path.exists(dest) and os.path.getsize(dest) > 0 and not force:
+        info = {"status": "exists", "path": dest, "size": os.path.getsize(dest), "title": d["title"],
+                "season": season, "episode": episode}
+        if sub_langs:
+            info = attach_subtitles(mb, d, season, episode, dest, sub_langs, info)
+        if json_out:
+            print(json.dumps(info))
+        else:
+            sys.stderr.write("Already downloaded: %s\n" % dest)
+            print(dest)
+        return info
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    errors = []
+    for i, p in enumerate(plans):
+        c = p["cand"]
+        sys.stderr.write("Trying %s %dp %s (%s) [%s]...\n" % (
+            c["kind"], p["eff"], human_size(c.get("size")), c.get("source") or "", os.path.basename(dest)))
+        try:
+            if c["kind"] == "direct":
+                key = "%s|%s|%s|%s|%s" % (c["kind"], p["eff"], season, episode,
+                                          c["url"].split("?")[0])
+                part = dest + ".part." + md5hex(key.encode())[:8]
+                size = download_direct(c["url"], stream_headers_for(c), dest, part, c.get("size"), label=c["kind"])
+                for old in glob.glob(dest + ".part*"):
+                    try:
+                        os.remove(old)
+                    except OSError:
+                        pass
+            else:
+                size = download_dash(c["url"], stream_headers_for(c), dest, p.get("sel_res"), label="dash")
+            info = {
+                "status": "ok", "path": dest, "size": size, "title": d["title"],
+                "season": season, "episode": episode, "quality": p["eff"], "kind": c["kind"],
+                "source": c.get("source"), "url": c["url"],
+            }
+            if sub_langs:
+                info = attach_subtitles(mb, d, season, episode, dest, sub_langs, info)
+            if json_out:
+                print(json.dumps(info))
+            else:
+                sys.stderr.write("Saved %s (%s)\n" % (dest, human_size(size)))
+                print(dest)
+            return info
+        except KeyboardInterrupt:
+            raise
+        except Exception as e:
+            errors.append("%s: %s" % (c["kind"], e))
+            sys.stderr.write("\nAttempt failed: %s\n" % e)
+            continue
+    raise APIError("download failed for all %d candidate(s): %s" % (len(plans), " | ".join(errors[:4])))
+
+
+def play_candidate(mb, d, plans, quality, player, player_args, print_url=False, json_out=False):
+    p = plans[0]
+    c = p["cand"]
+    headers = stream_headers_for(c)
+    if print_url:
+        if json_out:
+            print(json.dumps({"url": c["url"], "kind": c["kind"], "quality": p["eff"],
+                              "headers": headers, "title": d["title"]}))
+        else:
+            print(c["url"])
+        return
+    exe = shutil.which(player)
+    if not exe:
+        raise APIError("player not found: %s" % player)
+    args = [exe, "--force-seekable=yes", "--cache=yes",
+            "--demuxer-max-bytes=64MiB", "--demuxer-readahead-secs=15",
+            "--user-agent=" + headers.get("User-Agent", UA)]
+    if headers.get("Cookie"):
+        args.append("--http-header-fields-append=Cookie: " + headers["Cookie"])
+    if d.get("_sub_file"):
+        args.append("--sub-file=" + d["_sub_file"])
+    if player_args:
+        args += player_args
+    args.append(c["url"])
+    ep_label = ""
+    if d.get("_season") is not None:
+        ep_label = " S%02dE%02d - %s" % (d["_season"], d.get("_episode") or 0, d.get("_ep_title") or "")
+    sys.stderr.write("Playing %s%s  [%s %dp %s]\n" % (
+        d["title"], ep_label, c["kind"], p["eff"], c.get("source") or "mpv"))
+    try:
+        rc = subprocess.call(args)
+    except KeyboardInterrupt:
+        rc = 130
+    if rc not in (0, 2, 3, 4):  # mpv 2/3/4 = quit/interrupt codes
+        raise APIError("player exited with code %d" % rc)
+    return rc
+
+
+def cmd_search(args):
+    mb = api_client()
+    query = " ".join(args.query)
+    results = search_clean(mb, query)
+    if not results:
+        if args.json:
+            print(json.dumps([]))
+        else:
+            print("No results.")
+        return
+    results = results[: args.limit] if args.limit else results
+    # enrich with quick details for accurate title/year (concurrently)
+    if not args.raw:
+        with futures.ThreadPoolExecutor(max_workers=min(6, len(results))) as ex:
+            enriched = list(ex.map(lambda x: details_brief(mb, x["id"], x), results))
+    else:
+        enriched = [{"subjectId": x["id"], "title": x["title"], "type": x["type"],
+                     "subjectType": 2 if x["type"] == "series" else 1,
+                     "releaseDate": x["date"], "seNum": None, "imdbRatingValue": ""} for x in results]
+    if args.json:
+        print(json.dumps([{
+            "id": d["subjectId"], "title": d["title"], "type": d["type"],
+            "year": year_of(d.get("releaseDate")), "rating": d.get("imdbRatingValue") or None,
+        } for d in enriched], indent=1, ensure_ascii=False))
+        return
+    for d in enriched:
+        y = year_of(d.get("releaseDate"))
+        rating = d.get("imdbRatingValue") or ""
+        print("%-6s %s%s  [%s]  id=%s" % (
+            d["type"], d["title"], (" (%d)" % y) if y else "",
+            ("%.1f" % float(rating)) if rating else "-", d["subjectId"]))
+
+
+def cmd_info(args):
+    mb = api_client()
+    query = " ".join(args.query)
+    d = resolve_title(mb, query, year=args.year)
+    out = {"id": d["subjectId"], "title": d["title"], "type": d["type"],
+           "year": year_of(d.get("releaseDate")), "rating": d.get("imdbRatingValue") or None,
+           "description": d.get("description") or ""}
+    seasons = []
+    if d["subjectType"] == 2:
+        seasons = mb.seasons(d["subjectId"])
+        out["seasons"] = seasons
+    if args.json:
+        print(json.dumps(out, indent=1, ensure_ascii=False))
+        return
+    print("%s (%s)" % (d["title"], out["year"] or "?"))
+    print("type: %s   rating: %s   id: %s" % (d["type"], out["rating"] or "-", d["subjectId"]))
+    if out["description"]:
+        print(out["description"])
+    if seasons:
+        print("seasons: %d  (%s)" % (len(seasons), ", ".join("S%02d:%d" % (s["season"], s["max_ep"]) for s in seasons)))
+
+
+def episodes_cache_path(sid, season):
+    return os.path.join(OWN_CACHE, "episodes_%s_s%d.json" % (sid, season))
+
+
+def cmd_episodes(args):
+    mb = api_client()
+    query = " ".join(args.query)
+    d = resolve_title(mb, query, year=args.year, want="series", season=args.season)
+    if d["subjectType"] != 2:
+        raise APIError("%s is not a series" % d["title"])
+    seasons = mb.seasons(d["subjectId"])
+    season = args.season or (seasons[0]["season"] if seasons else 1)
+    info = next((s for s in seasons if s["season"] == season), None)
+    if not info:
+        raise APIError("season %d not found (available: %s)" % (
+            season, ", ".join(str(s["season"]) for s in seasons)))
+    max_ep = info["max_ep"]
+    cache = {}
+    cp = episodes_cache_path(d["subjectId"], season)
+    if os.path.exists(cp) and time.time() - os.path.getmtime(cp) < 6 * 3600:
+        try:
+            cache = json.load(open(cp))
+        except Exception:
+            cache = {}
+
+    def one(ep):
+        if str(ep) in cache and cache[str(ep)].get("title"):
+            return ep, cache[str(ep)]
+        rpath = ("/wefeed-mobile-bff/subject-api/resource/v2?subjectId=%s&page=1&perPage=20&all=0"
+                 "&startPosition=1&endPosition=1&pagerMode=2&resolution=0&se=%d&epFrom=%d&epTo=%d"
+                 "&isVip=true") % (q(d["subjectId"]), season, ep, ep)
+        try:
+            data = mb.request("GET", rpath)
+        except Exception:
+            return ep, None
+        items = data.get("list") or []
+        title = ""
+        ress = []
+        for it in items:
+            if not title and it.get("title"):
+                title = clean_title(it["title"])
+            try:
+                r = int(it.get("resolution") or 0)
+                if r:
+                    ress.append(r)
+            except (TypeError, ValueError):
+                pass
+        if not title:
+            try:
+                p = mb.request("GET", "/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=%s&se=%d&ep=%d" % (q(d["subjectId"]), season, ep))
+                title = clean_title(p.get("title") or "")
+            except Exception:
+                pass
+        return ep, {"title": title, "res": sorted(set(ress))}
+
+    eps = list(range(1, max_ep + 1))
+    results = {}
+    with futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(eps)))) as ex:
+        futs = [ex.submit(one, e) for e in eps]
+        for f in futures.as_completed(futs):
+            ep, data = f.result()
+            if data:
+                results[ep] = data
+                cache[str(ep)] = data
+    try:
+        os.makedirs(OWN_CACHE, exist_ok=True)
+        json.dump(cache, open(cp, "w"), ensure_ascii=False)
+    except OSError:
+        pass
+    ordered = [(e, results.get(e) or {"title": "?", "res": []}) for e in eps]
+    if args.json:
+        print(json.dumps([{"season": season, "episode": e, "title": t["title"], "resolutions": t["res"]}
+                          for e, t in ordered], ensure_ascii=False))
+        return
+    print("%s - Season %d (%d episodes)" % (d["title"], season, max_ep))
+    for e, t in ordered:
+        res = ",".join("%dp" % r for r in t.get("res", [])) or "-"
+        print("  S%02dE%02d  %-40s  [%s]" % (season, e, (t.get("title") or "?")[:40], res))
+
+
+def cmd_streams(args):
+    mb = api_client()
+    title, season, episode = extract_spec_from_query(args.query)
+    if args.season is not None:
+        season = args.season
+    if args.episode is not None:
+        episode = args.episode
+    d, is_series = resolve_target(mb, title, season, episode, args.year)
+    cands, ep_title, _ = fetch_candidates(mb, d, season, episode)
+    ordered = sorted(cands, key=lambda c: (-(c.get("res") or 0), c.get("kind") != "direct", c.get("size") or 0))
+    if args.json:
+        out = {"id": d["subjectId"], "title": d["title"], "season": season, "episode": episode,
+               "episode_title": ep_title,
+               "candidates": [{"kind": c["kind"], "resolution": c["res"], "resolutions": c["res_list"],
+                               "size": c.get("size"), "codec": c.get("codec"), "source": c.get("source"),
+                               "url": c["url"]} for c in ordered]}
+        print(json.dumps(out, indent=1, ensure_ascii=False))
+        return
+    label = ("S%02dE%02d" % (season, episode)) if is_series else "Movie"
+    print("%s %s %s" % (d["title"], label, ("- " + ep_title) if ep_title else ""))
+    print("%-7s %-9s %-6s %-6s %-20s %s" % ("RES", "SIZE", "CODEC", "KIND", "SOURCE", "HOST"))
+    for c in ordered:
+        host = urllib.parse.urlsplit(c["url"]).netloc
+        res = "%dp" % c["res"] if c.get("res") else "?"
+        print("%-7s %-9s %-6s %-6s %-20s %s" % (
+            res, human_size(c.get("size")), c.get("codec") or "-", c["kind"],
+            (c.get("source") or "")[:20], host))
+
+
+def extract_spec_from_query(parts):
+    text = " ".join(parts).strip()
+    title, se, ep = parse_episode_spec(text)
+    return title, se, ep
+
+
+def parse_spec_and_title(parts):
+    return extract_spec_from_query(parts)
+
+
+def cmd_get(args):
+    mb = api_client()
+    title, season, episode = extract_spec_from_query(args.query)
+    d, is_series = resolve_target(mb, title, season, episode, args.year)
+    cands, ep_title, _ = fetch_candidates(mb, d, season, episode)
+    quality = parse_quality(args.quality)
+    plans = plan_candidates(cands, quality, args.source)
+    sub_langs = parse_sub_langs(args.sub_lang) if args.subs else None
+    info = do_download(mb, d, season, episode, plans, args.out, args.force, args.json, sub_langs)
+    return info
+
+
+def cmd_play(args):
+    mb = api_client()
+    title, season, episode = extract_spec_from_query(args.query)
+    d, is_series = resolve_target(mb, title, season, episode, args.year)
+    cands, ep_title, _ = fetch_candidates(mb, d, season, episode)
+    if is_series:
+        d["_season"], d["_episode"], d["_ep_title"] = season, episode, ep_title
+    if args.subs:
+        d["_sub_file"] = prepare_subtitle_file(mb, d, season, episode, args.sub_lang)
+    quality = parse_quality(args.quality)
+    plans = plan_candidates(cands, quality, args.source)
+    if args.print_url:
+        return play_candidate(mb, d, plans, quality, args.player, None, True, args.json)
+    p = plans[0]
+    sys.stderr.write("%s%s - %s  |  %s %dp %s (%s)\n" % (
+        d["title"], (" S%02dE%02d" % (season, episode)) if is_series else "",
+        ep_title or "", p["cand"]["kind"], p["eff"], p["cand"].get("source") or "",
+        human_size(p["cand"].get("size"))))
+    return play_candidate(mb, d, plans, quality, args.player, args.player_args, False, args.json)
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        print("""
+examples:
+  mbdl search "bob's burgers"
+  mbdl info "bob's burgers"
+  mbdl episodes "bob's burgers" -s 9
+  mbdl streams "bob's burgers" s09e20
+  mbdl get "bob's burgers" s09e20 -q 480
+  mbdl get "dune part two" -q 480
+  mbdl play "rick and morty" s01e05 -q 480
+  mbdl play "dune part two" -q 720
+  mbdl get "vinland saga s01e01" --subs
+  mbdl play "vinland saga s01e01" --subs --sub-lang en
+
+  Quality: 480 (default), 360, 720, 1080, best, small.
+  --source direct|dash|any   prefer/force stream kind (default any)
+  --subs                     also download (or load) subtitles (default: en, with --sub-lang)
+  Episode can be in the title: mbdl get "rick and morty s01e05" -q 480
+  Downloads go to ~/Downloads/MovieBox-TUI (override with -o DIR).""")
+        return 0
+    if argv[0] in ("-v", "--version"):
+        print("mbdl " + VERSION)
+        return 0
+
+    p = argparse.ArgumentParser(prog="mbdl", add_help=True)
+    sub = p.add_subparsers(dest="cmd")
+
+    sp = sub.add_parser("search", aliases=["s"], help="search titles")
+    sp.add_argument("query", nargs="+")
+    sp.add_argument("-n", "--limit", type=int, default=15)
+    sp.add_argument("--raw", action="store_true", help="skip details fetch")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_search)
+
+    ip = sub.add_parser("info", aliases=["i"], help="show title details and seasons")
+    ip.add_argument("query", nargs="+")
+    ip.add_argument("--year", type=int)
+    ip.add_argument("--json", action="store_true")
+    ip.set_defaults(func=cmd_info)
+
+    ep = sub.add_parser("episodes", aliases=["eps"], help="list episodes of a season")
+    ep.add_argument("query", nargs="+")
+    ep.add_argument("-s", "--season", type=int, default=None)
+    ep.add_argument("--year", type=int)
+    ep.add_argument("--json", action="store_true")
+    ep.set_defaults(func=cmd_episodes)
+
+    st = sub.add_parser("streams", help="list available streams for an episode/movie")
+    st.add_argument("query", nargs="+")
+    st.add_argument("--year", type=int)
+    st.add_argument("-s", "--season", type=int, default=None)
+    st.add_argument("-e", "--episode", type=int, default=None)
+    st.add_argument("--json", action="store_true")
+    st.set_defaults(func=cmd_streams)
+
+    gp = sub.add_parser("get", aliases=["dl", "download"], help="download an episode or movie")
+    gp.add_argument("query", nargs="+")
+    gp.add_argument("-q", "--quality", default="480")
+    gp.add_argument("-o", "--out", default=None, help="output base dir (default ~/Downloads/MovieBox-TUI)")
+    gp.add_argument("--source", choices=["any", "direct", "dash"], default="any")
+    gp.add_argument("--year", type=int)
+    gp.add_argument("--force", action="store_true")
+    gp.add_argument("--subs", action="store_true", help="also download subtitles (SRT)")
+    gp.add_argument("--sub-lang", default="en", help="subtitle language code(s), comma-separated (default en)")
+    gp.add_argument("--json", action="store_true")
+    gp.set_defaults(func=cmd_get)
+
+    pp = sub.add_parser("play", help="play an episode or movie in mpv")
+    pp.add_argument("query", nargs="+")
+    pp.add_argument("-q", "--quality", default="480")
+    pp.add_argument("--source", choices=["any", "direct", "dash"], default="any")
+    pp.add_argument("--year", type=int)
+    pp.add_argument("--player", default=os.environ.get("MB_PLAYER", "mpv"))
+    pp.add_argument("--subs", action="store_true", help="load subtitles in mpv")
+    pp.add_argument("--sub-lang", default="en", help="subtitle language code (default en)")
+    pp.add_argument("--player-args", nargs=argparse.REMAINDER, default=None)
+    pp.add_argument("--print-url", action="store_true", help="just print the chosen URL (no mpv)")
+    pp.add_argument("--json", action="store_true")
+    pp.set_defaults(func=cmd_play)
+
+    args = p.parse_args(argv)
+    if not getattr(args, "func", None):
+        return main(["--help"])
+    try:
+        args.func(args)
+        return 0
+    except APIError as e:
+        if getattr(args, "json", False):
+            print(json.dumps({"error": str(e)}))
+        else:
+            sys.stderr.write("mbdl: %s\n" % e)
+        return 1
+    except KeyboardInterrupt:
+        sys.stderr.write("\nmbdl: interrupted\n")
+        return 130
+    except ValueError as e:
+        sys.stderr.write("mbdl: %s\n" % e)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

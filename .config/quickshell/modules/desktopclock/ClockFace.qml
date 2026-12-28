@@ -39,14 +39,14 @@ Item {
     // 0 = crisp, 1 = fully soft — used by the desktop-clock reveal
     property real focusBlur: 0
 
-    // Bigger row type; the stacked fallback stays inside the safe area.
-    readonly property real rowFs: height * 0.50
-    readonly property real stackFs: height * 0.46
+    // Large but not edge-to-edge; the stacked fallback uses the same size.
+    readonly property real rowFs: height * 0.42
+    readonly property real stackFs: height * 0.42
     readonly property real fs: layout === "stack" ? stackFs : rowFs
     readonly property rect glyphRect: maskGlyphs.textRect
     readonly property size rowTextSize: Qt.size(rowMeasure.textRect.width, rowMeasure.textRect.height)
     readonly property size stackTextSize: Qt.size(stackMeasure.textRect.width, stackMeasure.textRect.height)
-    readonly property real rim: Math.max(2.5, height * 0.0032)
+    readonly property real rim: Math.max(1.2, height * 0.0016)
 
     // blend two theme colors, keeping the hue but borrowing luminance
     function mixColor(a, b, t, alpha) {
@@ -79,7 +79,8 @@ Item {
             text: g.hh + ":" + g.mm
             x: (g.width - width) / 2 + g.width * g.shiftX
             y: (g.height - height) / 2 + g.height * g.shiftY
-            font.family: "Iceberg"
+            font.family: "Inter Display"
+            font.weight: Font.Black
             font.pixelSize: g.fs
             color: g.fill
             style: g.outlined ? Text.Outline : Text.Normal
@@ -96,7 +97,8 @@ Item {
             Text {
                 text: g.hh
                 height: g.fs * 0.88
-                font.family: "Iceberg"
+                font.family: "Inter Display"
+                font.weight: Font.Black
                 font.pixelSize: g.fs
                 lineHeight: g.fs * 0.88
                 lineHeightMode: Text.FixedHeight
@@ -107,7 +109,8 @@ Item {
             Text {
                 text: g.mm
                 height: g.fs * 0.88
-                font.family: "Iceberg"
+                font.family: "Inter Display"
+                font.weight: Font.Black
                 font.pixelSize: g.fs
                 lineHeight: g.fs * 0.88
                 lineHeightMode: Text.FixedHeight
@@ -167,7 +170,7 @@ Item {
                 shiftX: root.shiftX
                 shiftY: root.shiftY
                 fs: root.fs
-                fill: Qt.rgba(root.primary.r, root.primary.g, root.primary.b, 0.9)
+                fill: Qt.rgba(root.primary.r, root.primary.g, root.primary.b, 0.5)
                 visible: root.frost
                 transform: Translate {
                     x: Math.cos(index * Math.PI / 4) * root.rim
@@ -201,9 +204,9 @@ Item {
             Rectangle {
                 anchors.fill: parent
                 gradient: Gradient {
-                    GradientStop { position: 0.00; color: root.mixColor(root.primary, root.foreground, 0.55, 0.32) }
-                    GradientStop { position: 0.55; color: root.mixColor(root.secondary, root.foreground, 0.30, 0.16) }
-                    GradientStop { position: 1.00; color: root.mixColor(root.primary, root.foreground, 0.10, 0.24) }
+                    GradientStop { position: 0.00; color: root.mixColor(root.primary, root.foreground, 0.55, 0.20) }
+                    GradientStop { position: 0.55; color: root.mixColor(root.secondary, root.foreground, 0.30, 0.10) }
+                    GradientStop { position: 1.00; color: root.mixColor(root.primary, root.foreground, 0.10, 0.14) }
                 }
             }
 
@@ -220,11 +223,11 @@ Item {
                     rotation: -8
                     transformOrigin: Item.Center
                     gradient: Gradient {
-                        GradientStop { position: 0.00; color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.78) }
-                        GradientStop { position: 0.18; color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.24) }
+                        GradientStop { position: 0.00; color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.34) }
+                        GradientStop { position: 0.18; color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12) }
                         GradientStop { position: 0.42; color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.02) }
                         GradientStop { position: 0.80; color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.00) }
-                        GradientStop { position: 1.00; color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.18) }
+                        GradientStop { position: 1.00; color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.07) }
                     }
                 }
             }
@@ -274,9 +277,9 @@ Item {
             blurMax: 40
             blur: root.focusBlur
             shadowEnabled: true
-            shadowBlur: 0.8
-            shadowVerticalOffset: root.height * 0.012
-            shadowColor: Qt.rgba(root.background.r, root.background.g, root.background.b, 0.55)
+            shadowBlur: 0.9
+            shadowVerticalOffset: root.height * 0.018
+            shadowColor: Qt.rgba(root.background.r, root.background.g, root.background.b, 0.68)
         }
     }
 }

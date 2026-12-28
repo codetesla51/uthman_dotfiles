@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# panel — is the edtech display advertising Wi-Fi Direct right now?
+# Usage: panel          (quick check, uses what's already known)
+#        panel scan     (listen 20s for it first)
+IF=p2p-dev-wlan0
+
+if [ "$1" = "scan" ]; then
+    echo "listening 20s..."
+    sudo -n wpa_cli -i "$IF" p2p_stop_find >/dev/null 2>&1
+    sudo -n wpa_cli -i "$IF" p2p_find 20 >/dev/null 2>&1
+fi
+
+if sudo -n wpa_cli -i "$IF" p2p_peers 2>/dev/null | grep -qi '2e:fe:e2:dd:0f:7a'; then
+    echo "edtech seminar roo: HERE (2e:fe:e2:dd:0f:7a)"
+    echo "-> cast"
+else
+    echo "edtech seminar roo: absent"
+    last=$(journalctl -u wpa_supplicant --no-pager --since '10 min ago' 2>/dev/null |
+           grep 'DEVICE-FOUND.*edtech' | tail -1 | awk '{print $1,$2,$3}')
+    echo "last seen: ${last:-not in the last 10 minutes}"
+fi
+
+echo "--- other devices on the air:"
+for m in $(sudo -n wpa_cli -i "$IF" p2p_peers 2>/dev/null); do
+    n=$(sudo -n wpa_cli -i "$IF" p2p_peer "$m" 2>/dev/null | sed -n 's/^device_name=//p')
+    echo "  $m ${n:-?}"
+done

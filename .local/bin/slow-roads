@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Launch Slow Roads (Electron/Steam build) under Wine + DXVK.
+set -euo pipefail
+
+GAME_DIR="$HOME/Games/SlowRoads/Slow Roads"
+export WINEPREFIX="$HOME/.local/share/wineprefixes/slowroads"
+export WINEDEBUG="${WINEDEBUG:--all}"
+export WINEDLLOVERRIDES="d3d11,dxgi,d3d10core,d3d9=n,b"
+
+cd "$GAME_DIR"
+# Electron's GPU compositor paints a blank white window under Wine, so keep
+# WebGL on the GPU (DXVK) but let the renderer composite in software.
+exec wine ./slowroads.exe --no-sandbox --disable-gpu-compositing --disable-direct-composition "$@"

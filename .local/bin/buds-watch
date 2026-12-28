@@ -1,0 +1,43 @@
+#!/bin/bash
+# buds-watch — keep scanning until the Max AirPro shows up on either side.
+# Logs to ~/.cache/buds-watch.log, exits (and notifies) as soon as it appears.
+set -u
+MAC='41:42:6B:D2:8D:37'
+NAME='Max AirPro'
+PHONE='192.168.90.125:5555'
+LOG="$HOME/.cache/buds-watch.log"
+MAX=60
+
+log() { printf '%s %s\n' "$(date '+%H:%M:%S')" "$*" >>"$LOG"; }
+
+log "watching for $NAME ($MAC) — max $MAX cycles"
+
+found=''
+for i in $(seq 1 "$MAX"); do
+    # Laptop side: scan briefly, look for the buds' MAC or name.
+    out=$(timeout 10 bluetoothctl scan on 2>&1)
+    bluetoothctl scan off >/dev/null 2>&1
+    if grep -qi -E "$MAC|$NAME" <<<"$out"; then
+        log "FOUND on laptop: $(grep -i -E "$MAC|$NAME" <<<"$out" | head -2 | tr '\n' ' ')"
+        found='laptop'
+        break
+    fi
+
+    # Phone side: open pairing scan, then check for a completed scan with results.
+    adb -s "$PHONE" shell 'am start -a android.settings.BLUETOOTH_PAIRING_SETTINGS' >/dev/null 2>&1
+    sleep 12
+    ev=$(adb -s "$PHONE" shell 'dumpsys bluetooth_manager 2>/dev/null | grep -A12 "Discovery Events:"' 2>/dev/null)
+    if grep -qE ' N +[1-9][0-9]*\+| N +[0-9]+\+[1-9][0-9]*' <<<"$ev"; then
+        log "FOUND on phone: $(grep -E ' N +[1-9]' <<<"$ev" | head -2 | tr '\n' ' ')"
+        found='phone'
+        break
+    fi
+    log "cycle $i: nothing (phone screen may be asleep)"
+done
+
+if [[ -n "$found" ]]; then
+    log "DONE: found via $found"
+    notify-send "$NAME found via $found" 2>/dev/null || true
+else
+    log "DONE: $MAX cycles, not found"
+fi

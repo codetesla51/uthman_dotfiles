@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Stop the hunt service, any sender, and clean stale P2P interfaces.
+systemctl --user stop wfd-hunt.service 2>/dev/null
+systemctl --user disable wfd-hunt.service 2>/dev/null
+
+pat="fluxcast"; pat="$pat-patched/main.py"
+for p in $(pgrep -f "$pat" 2>/dev/null); do kill "$p" 2>/dev/null; done
+
+fuser -k -n tcp 7236 2>/dev/null
+for dev in $(iw dev 2>/dev/null | awk '/Interface p2p-wlan0/{print $2}'); do
+    sudo -n iw dev "$dev" del 2>/dev/null
+done
+echo "stopped"

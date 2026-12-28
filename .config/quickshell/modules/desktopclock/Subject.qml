@@ -9,13 +9,14 @@ import QtQuick.Effects
 // the atomic writer makes this rare, but a switch mid-generation still races.
 //
 // Reveal is gated on the backdrop: the old cutout fades out as soon as the
-// wallpaper changes, and the new one only fades in once the new wallpaper is
-// fully in place. Otherwise the previous subject hangs over the incoming image.
+// wallpaper changes, and the new one fades in as the incoming wallpaper's
+// colour fill lands (Wallpaper.readyForSubject). Otherwise the previous
+// subject hangs over the incoming image.
 Item {
     id: root
 
     property string source: ""
-    // true only when the wallpaper layer has finished its dissolve
+    // true once the incoming wallpaper's fill is landing (or it settled)
     property bool gate: true
     readonly property int imageStatus: card.status
     readonly property real cardOpacity: card.opacity

@@ -32,6 +32,9 @@ Item {
     property real tiltPivotX: 0
     property real tiltPivotY: 0
     property string blurSource: ""
+    // Next frost image, crossfaded over blurSource during a wallpaper switch.
+    property string nextBlurSource: ""
+    property real blurMix: 0
     property bool frost: false
     readonly property int blurStatus: blurImg.status
     readonly property string blurUrl: blurImg.source.toString()
@@ -196,8 +199,17 @@ Item {
                 // Synchronous: the glass layer is captured right after the
                 // source changes, so the blur must already be decoded.
                 asynchronous: false
-                cache: false
+                cache: true
                 source: root.blurSource
+            }
+            Image {
+                anchors.fill: parent
+                fillMode: Image.PreserveAspectCrop
+                asynchronous: false
+                cache: true
+                visible: root.blurMix > 0 && root.nextBlurSource !== ""
+                opacity: root.blurMix
+                source: root.nextBlurSource
             }
 
             // theme tint — mixed toward foreground so the glass keeps luminance

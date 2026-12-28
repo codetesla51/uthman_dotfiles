@@ -1,7 +1,7 @@
 import QtQuick
 
 // SketchTransition — shows the current picture, and when `source` changes it
-// sweeps the new picture in as line art, then fills in its colour (~1.8s).
+// sweeps the new picture in as line art, then fills in its colour (~0.9s).
 // Only runs the shader animation during a change; idle is completely still.
 Item {
     id: root
@@ -10,6 +10,7 @@ Item {
     property color inkColor: "#ece9e2"
     property color paperColor: "#0d0f12"
     property real progress: 1
+    property int duration: 900
 
     readonly property bool animating: _animating
     readonly property bool ready: _target !== "" && newImage.status === Image.Ready
@@ -48,15 +49,20 @@ Item {
         // ...then the next one starts from whatever is now on screen.
         if (s === root._current) {
             root._target = root._current
-            root.progress = 1
             root._animating = false
             anim.stop()
-            if (root._current !== "")
-                root.settled(root._current)
+            if (newImage.status === Image.Ready) {
+                root.progress = 1
+                if (root._current !== "")
+                    root.settled(root._current)
+            } else {
+                // Keep the settled picture visible while its image reloads.
+                root.progress = 0
+            }
             return
         }
         if (root._current === "") {
-            // First picture: show it immediately, no animation.
+            // First picture: show it immediately once decoded, no animation.
             root._current = s
             root._target = s
             root.progress = 1
@@ -65,7 +71,9 @@ Item {
             return
         }
         root._target = s
-        root.progress = 1
+        // While the next picture decodes, progress 0 shows fromImage —
+        // the settled wallpaper — instead of a blank or stale toImage.
+        root.progress = 0
         root._animating = false
         anim.stop()
         if (newImage.status === Image.Ready)
@@ -90,6 +98,14 @@ Item {
         asynchronous: true
         cache: true
         onStatusChanged: {
+            if (status === Image.Error && root._target !== root._current) {
+                // Keep the last good wallpaper instead of flashing a blank one.
+                anim.stop()
+                root._target = root._current
+                root.progress = 0
+                root._animating = false
+                return
+            }
             if (status !== Image.Ready || root.source !== root._target
                     || root._target === "")
                 return
@@ -98,7 +114,7 @@ Item {
             if (root._target === root._current) {
                 // First picture (or a switch back to the shown one) has landed.
                 if (root._current !== "")
-                    root.settled(root._current)
+                    root.settle()
             } else {
                 root.begin()
             }
@@ -138,7 +154,7 @@ Item {
         property: "progress"
         from: 0
         to: 1
-        duration: 1800
+        duration: root.duration
         running: false
         onFinished: root.settle()
     }

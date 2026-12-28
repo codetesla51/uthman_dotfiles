@@ -50,6 +50,16 @@ PanelWindow {
     // at the new wallpaper's not-yet-written file while blurExists is still
     // true from the old one.
     property string blurFile: ""
+    // Incoming frost image: crossfaded over blurFile during the wallpaper
+    // transition, then committed when the backdrop settles.
+    property string pendingBlurFile: ""
+    // Surface diagnostics (also exposed by the `desktopclock state` IPC).
+    readonly property real wallProgress: wall.progress
+    readonly property bool wallLanding: wall.landing
+    readonly property bool wallReadyForSubject: wall.readyForSubject
+    readonly property real clockBlurMix: clock2.blurMix
+    readonly property bool subjectGate: subject.gate
+    readonly property real subjectCardOpacity: subject.cardOpacity
     property var cutBBox: null
     property var cutGrid: null
     property int gridW: 0
@@ -614,7 +624,15 @@ PanelWindow {
         background: root.background
         outline: root.outline
         blurSource: root.blurFile
+        nextBlurSource: root.pendingBlurFile !== root.blurFile
+            ? root.pendingBlurFile : ""
+        // Mirror the shader's colour-fill phase (0.45..1.0) so the frost
+        // crossfades with the fill and finishes as the backdrop settles.
+        blurMix: wall.animating
+            ? Math.max(0, Math.min(1, (wall.progress - 0.45) / 0.55))
+            : 0
         frost: root.blurFile !== ""
+            || (wall.animating && root.pendingBlurFile !== "")
     }
 
     Subject {
@@ -624,8 +642,17 @@ PanelWindow {
         opacity: Math.max(0, Math.min(1, (root.reveal - 0.15) * 1.4))
         source: root.showCutout ? root.cutoutPath : ""
         // Never let the previous cutout sit over a wallpaper it doesn't
-        // belong to: reveal only after the new backdrop has fully landed.
-        gate: wall.settled && wall.currentPath === root.wallpaperPath
+        // belong to: reveal as the new backdrop's fill is landing, so the
+        // cutout fades in in step with the finished wallpaper.
+        gate: wall.readyForSubject
+    }
+
+    Connections {
+        target: wall
+        function onSettledChanged() {
+            if (wall.settled && wall.currentPath === root.wallpaperPath)
+                root.blurFile = root.pendingBlurFile
+        }
     }
 
     // Date — above the subject, so a cutout reaching the bottom edge cannot
@@ -683,16 +710,19 @@ PanelWindow {
 
     // ---- one watcher for wallpaper + assets + theme ----
     // Prints a line only when something changes. A short poll keeps the new
-    // wallpaper within ~0.3s of the symlink, while idle cost stays at one
-    // readlink per tick (the rest is shell builtins).
+    // wallpaper within ~0.1s of the symlink, while idle cost stays at one
+    // readlink per tick (the rest is shell builtins). It exits when the
+    // quickshell process that spawned it goes away, so reloads never leave
+    // orphaned polling loops behind.
     Process {
         id: wallProc
         running: true
         command: ["sh", "-c",
+            "ppid=$PPID; " +
             "p=\"$HOME/.config/theme/current/background\"; " +
             "[ -e \"$p\" ] || p=\"$HOME/.config/omarchy/current/background\"; " +
             "last=\"\"; " +
-            "while :; do " +
+            "while kill -0 \"$ppid\" 2>/dev/null; do " +
             "  cur=$(readlink -f \"$p\" 2>/dev/null); " +
             "  name=${cur##*/}; name=${name%.*}; " +
             "  cut=0; [ -n \"$name\" ] && [ -f \"$HOME/.cache/wallcut/$name.png\" ] && cut=1; " +
@@ -700,7 +730,7 @@ PanelWindow {
             "  th=0; [ -f \"$HOME/.config/quickshell/colors.css\" ] && th=1; " +
             "  line=\"$cur|$cut|$blur|$th\"; " +
             "  [ \"$line\" != \"$last\" ] && { echo \"$line\"; last=\"$line\"; }; " +
-            "  sleep 0.3; " +
+            "  sleep 0.1; " +
             "done"]
         stdout: SplitParser {
             splitMarker: "\n"
@@ -708,13 +738,15 @@ PanelWindow {
                 var f = line.trim().split("|")
                 if (f.length < 4) return
                 var hadCutout = root.cutoutExists
-                root.blurFile = f[2] === "1"
+                root.pendingBlurFile = f[2] === "1"
                     ? root.cacheDir + "/" + root.nameFor(f[0]) + "-blur.jpg"
                     : ""
                 root.wallpaperPath = f[0]
                 root.cutoutExists = f[1] === "1"
                 root.blurExists = f[2] === "1"
                 root.themeMissing = f[3] !== "1"
+                if (wall.settled && wall.currentPath === root.wallpaperPath)
+                    root.blurFile = root.pendingBlurFile
                 // a cutout that appeared after startup needs its bbox read now
                 if (root.cutoutExists && !hadCutout) {
                     metaView.path = ""
@@ -838,11 +870,19 @@ PanelWindow {
                 wallPending: wall.pendingPath,
                 wallAnimating: wall.animating,
                 wallTarget: wall.targetPath,
+                wallProgress: root.wallProgress,
+                wallLanding: root.wallLanding,
+                wallReadyForSubject: root.wallReadyForSubject,
                 cutoutExists: root.cutoutExists,
                 blurExists: root.blurExists,
+                blurFile: root.blurFile,
+                pendingBlurFile: root.pendingBlurFile,
                 blurStatus: clock2.blurStatus,
                 blurUrl: clock2.blurUrl,
+                blurMix: root.clockBlurMix,
                 glassOn: clock2.glassOn,
+                subjectGate: root.subjectGate,
+                subjectCardOpacity: root.subjectCardOpacity,
                 showClock: root.showClock,
                 showDigits: root.showDigits,
                 moveMode: root.moveMode,

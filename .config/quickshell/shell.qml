@@ -3,10 +3,14 @@ import Quickshell.Io
 import QtQuick
 import "components"
 import "modules"
+import "modules/clockwall"
 import "lockscreen" as LockUi
 
 ShellRoot {
     Bar { id: mainBar }
+
+    // Desktop clock for the red wallpaper — fullscreen background layer, click-through.
+    ClockWall {}
 
     NowPlayingCard { colors: barPalette; hovered: mainBar.musicHover }
 

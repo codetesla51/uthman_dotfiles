@@ -1,0 +1,11 @@
+#!/bin/bash
+# clockwall-sync [wallpaper] — point ClockWall at the asset dir for the active wallpaper.
+WALL="${1:-$(readlink -f "$HOME/.config/theme/current/background" 2>/dev/null)}"
+[[ -z "$WALL" || ! -f "$WALL" ]] && exit 0
+WALL="$(realpath "$WALL")"
+KEY="$(printf '%s' "$WALL" | md5sum | cut -c1-12)"
+DIR="$HOME/.local/share/clockwall/$KEY"
+[[ -f "$DIR/config.js" && -f "$DIR/cutout.png" ]] || DIR=""
+OUT="$HOME/.config/quickshell/modules/clockwall/active.json"
+TMP="$OUT.tmp.$$"
+printf '{"wall":"%s","dir":"%s"}\n' "${WALL//\"/\\\"}" "$DIR" > "$TMP" && mv -f "$TMP" "$OUT"

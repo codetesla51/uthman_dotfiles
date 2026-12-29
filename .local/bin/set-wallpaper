@@ -19,6 +19,7 @@ IMAGE="$(realpath "$IMAGE")"
 mkdir -p ~/.config/theme/current ~/.config/omarchy/current
 ln -sfn "$IMAGE" ~/.config/theme/current/background
 ln -sfn "$IMAGE" ~/.config/omarchy/current/background  # legacy compat
+"$HOME/.local/bin/clockwall-sync" "$IMAGE" 2>/dev/null || true
 
 # Lock surfaces and the battery panel can't animate: keep a flattened still
 # beside the live background.

@@ -44,6 +44,7 @@ Item {
         color: root.theme
             ? root.theme.alpha(root.theme.foreground, 0.20) : "#333333"
         font.family: root.theme ? root.theme.uiFamily : "FiraCode Nerd Font"
+        font.weight: Font.Bold
         font.pixelSize: Math.round(root.width * 0.38)
         visible: !root.source || image.status !== Image.Ready
     }

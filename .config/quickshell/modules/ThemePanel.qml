@@ -2,6 +2,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import QtQuick
+import QtQuick.Effects
 import QtQuick.Shapes
 import Qt5Compat.GraphicalEffects
 import "../components/Bloom.js" as Bloom
@@ -55,9 +56,9 @@ PanelWindow {
     readonly property real topY: (height - restH) / 2 - 6
     readonly property real stepW: (restW + sliver) / 2 + gap
 
-    // ── blade pool (rolling window of 15 for large wallpaper lists) ──
-    readonly property int slotCount: 15
-    readonly property int halfWin: 7
+    // ── blade pool (rolling window of 11 = what's visible for large lists) ──
+    readonly property int slotCount: 11
+    readonly property int halfWin: 5
     property int _slotBase: -999
     property int _slotMode: -1
 
@@ -81,9 +82,10 @@ PanelWindow {
     // ── wall list ──
     property double lastScan: 0
     readonly property string cachePath: Quickshell.env("HOME") + "/.cache/quickshell/theme-walls.cache"
+    readonly property string previewDir: Quickshell.env("HOME") + "/.cache/quickshell/theme-walls"
     function sameWalls(a, b) {
         if (a.length !== b.length) return false
-        for (var i = 0; i < a.length; i++) if (a[i].path !== b[i].path) return false
+        for (var i = 0; i < a.length; i++) if (a[i].path !== b[i].path || a[i].thumb !== b[i].thumb) return false
         return true
     }
     function parseList(text) {
@@ -103,6 +105,7 @@ PanelWindow {
     }
     function refresh() {
         currentProc.running = true
+        if (listProc.running) return
         var now = Date.now()
         if (walls.length === 0 || now - root.lastScan > 30000) { root.lastScan = now; listProc.running = true }
     }
@@ -127,7 +130,7 @@ PanelWindow {
         var wi = root.mod(idxVal, n)
         var w = root.walls[wi]
         slotModel.setProperty(row, "idx", wi)
-        slotModel.setProperty(row, "imgSrc", w ? root.fileUrl(w.path) : "")
+        slotModel.setProperty(row, "imgSrc", w ? root.fileUrl(w.thumb || w.path) : "")
     }
     function slotFind(idxVal) {
         var n = root.walls.length
@@ -147,7 +150,7 @@ PanelWindow {
                 slotModel.clear()
                 for (var j = 0; j < n; j++) {
                     var w0 = root.walls[j]
-                    slotModel.append({ idx: j, imgSrc: root.fileUrl(w0.path) })
+                    slotModel.append({ idx: j, imgSrc: root.fileUrl(w0.thumb || w0.path) })
                 }
                 root._slotMode = 1
             }
@@ -159,7 +162,7 @@ PanelWindow {
             for (var k = -root.halfWin; k <= root.halfWin; k++) {
                 var wi = root.mod(c + k, n)
                 var w = root.walls[wi]
-                slotModel.append({ idx: wi, imgSrc: root.fileUrl(w.path) })
+                slotModel.append({ idx: wi, imgSrc: root.fileUrl(w.thumb || w.path) })
             }
             root._slotBase = c
             root._slotMode = 2
@@ -257,7 +260,7 @@ PanelWindow {
     }
     Timer {
         id: schemeTimer
-        interval: 120
+        interval: 80
         onTriggered: {
             var n = root.count
             if (n === 0) return
@@ -285,7 +288,7 @@ PanelWindow {
         onTriggered: {
             var dt = Math.min(0.033, frameTime)
             root.t += dt
-            if (root.intro < 1) root.intro = Math.min(1, root.intro + dt * 1.3)
+            if (root.intro < 1) root.intro = Math.min(1, root.intro + dt * 1.9)
             var v = (root.p - root.lastP) / Math.max(0.001, dt)
             root.lastP = root.p
             root.lean += (clamp(v / 6, -1, 1) - root.lean) * Math.min(1, dt * 14)
@@ -295,7 +298,7 @@ PanelWindow {
                 root.streakShift += root.streakDir * dt * spd
             }
             if (!pointer.moved && !root.flooding && root.flood === 0 && (root.p !== root.target || root.vel !== 0)) {
-                var nv = (root.vel + (root.target - root.p) * 220 * dt) * Math.exp(-20 * dt)
+                var nv = (root.vel + (root.target - root.p) * 280 * dt) * Math.exp(-21 * dt)
                 var np = root.p + nv * dt
                 if (Math.abs(root.target - np) < 0.001 && Math.abs(nv) < 0.01) { np = root.target; nv = 0 }
                 root.p = np
@@ -303,7 +306,7 @@ PanelWindow {
             }
             if (root.count > root.slotCount && Math.round(root.p) !== root._slotBase) root.syncSlots(false)
             if (root.flooding) {
-                root.flood = Math.min(1, root.flood + dt * 1.45)
+                root.flood = Math.min(1, root.flood + dt * 1.75)
                 if (root.flood >= 1) {
                     root.flooding = false
                     root.flood = 1
@@ -336,7 +339,7 @@ PanelWindow {
             root.refresh()
             root.syncApplied(false)
             root.lastP = root.p
-            root.syncSlots(true)
+            root.syncSlots(false)
             schemeTimer.restart()
             openAnim.restart()
             pop.forceActiveFocus()
@@ -352,11 +355,11 @@ PanelWindow {
     }
     onCurrentWallChanged: {
         root.syncApplied(false)
-        root.syncSlots(true)
+        root.syncSlots(false)
     }
-    Component.onCompleted: { cacheProc.running = true; currentProc.running = true }
+    Component.onCompleted: { currentProc.running = true; listProc.running = true; root.lastScan = Date.now() }
 
-    // ── wallpaper list processes (same cache as before) ──
+    // ── wallpaper list processes ──
     Process {
         id: currentProc
         command: ["sh", "-c", "readlink -f ~/.config/theme/current/background 2>/dev/null || readlink -f ~/.config/omarchy/current/background 2>/dev/null | tr -d '\\n'"]
@@ -369,23 +372,29 @@ PanelWindow {
             }
         }
     }
+    // One cache pass: a stat fingerprint of the source list decides whether
+    // the manifest can be cat'ed as-is or 1280px preview thumbs must refresh.
     Process {
-        id: cacheProc
-        command: ["sh", "-c", "cat \"$HOME/.cache/quickshell/theme-walls.cache\" 2>/dev/null"]
+        id: listProc
+        command: ["sh", "-c",
+            "CACHE='" + root.cachePath + "'; PREV='" + root.previewDir + "'; FP=\"$CACHE.fp\"; " +
+            "mkdir -p \"$HOME/.cache/quickshell\" \"$PREV\"; " +
+            "LIST=$( (find ~/dotfiles/wallpapers \\( -type f -o -type l \\) \\( -name '*.jpg' -o -name '*.png' -o -name '*.jpeg' -o -name '*.gif' \\) 2>/dev/null; " +
+            "find ~/.config/theme/current -maxdepth 1 -type f \\( -name '*.jpg' -o -name '*.png' -o -name '*.jpeg' -o -name '*.gif' \\) 2>/dev/null; " +
+            "find ~/.config/theme/themes/snow_black/backgrounds -type f \\( -name '*.jpg' -o -name '*.png' -o -name '*.jpeg' -o -name '*.gif' \\) 2>/dev/null; " +
+            "find ~/.config/omarchy/themes/snow_black/backgrounds -type f \\( -name '*.jpg' -o -name '*.png' -o -name '*.jpeg' -o -name '*.gif' \\) 2>/dev/null; " +
+            "find ~/.config/omarchy/backgrounds -maxdepth 1 -type f \\( -name '*.jpg' -o -name '*.png' -o -name '*.gif' \\) 2>/dev/null) | head -n 300 ); " +
+            "[ -z \"$LIST\" ] && exit 0; " +
+            "NEWFP=$(printf '%s\\n' \"$LIST\" | xargs -d '\\n' -r stat -Lc '%Y %s %n' 2>/dev/null | sha1sum | cut -d' ' -f1); " +
+            "if [ -f \"$CACHE\" ] && [ ! \"$CACHE\" -nt \"$FP\" ] && [ \"$(cat \"$FP\" 2>/dev/null)\" = \"$NEWFP\" ]; then cat \"$CACHE\"; exit 0; fi; " +
+            "printf '%s\\n' \"$LIST\" | MKTHUMBS_SIZE=1280 MKTHUMBS_DIR=\"$PREV\" \"$HOME/.local/bin/mkthumbs\" > \"$CACHE.tmp\" && mv \"$CACHE.tmp\" \"$CACHE\" && printf '%s' \"$NEWFP\" > \"$FP\"; " +
+            "cat \"$CACHE\""]
         stdout: StdioCollector {
             waitForEnd: true
             onStreamFinished: {
-                if (text.trim() !== "") root.parseList(text)
-                root.lastScan = Date.now(); listProc.running = true
+                root.lastScan = Date.now()
+                root.parseList(text)
             }
-        }
-    }
-    Process {
-        id: listProc
-        command: ["sh", "-c", "mkdir -p \"$HOME/.cache/quickshell\"; (find ~/dotfiles/wallpapers \\( -type f -o -type l \\) \\( -name '*.jpg' -o -name '*.png' -o -name '*.jpeg' -o -name '*.gif' \\) 2>/dev/null; find ~/.config/theme/current -maxdepth 1 -type f \\( -name '*.jpg' -o -name '*.png' -o -name '*.jpeg' -o -name '*.gif' \\) 2>/dev/null; find ~/.config/theme/themes/snow_black/backgrounds -type f \\( -name '*.jpg' -o -name '*.png' -o -name '*.jpeg' -o -name '*.gif' \\) 2>/dev/null; find ~/.config/omarchy/themes/snow_black/backgrounds -type f \\( -name '*.jpg' -o -name '*.png' -o -name '*.jpeg' -o -name '*.gif' \\) 2>/dev/null; find ~/.config/omarchy/backgrounds -maxdepth 1 -type f \\( -name '*.jpg' -o -name '*.png' -o -name '*.gif' \\) 2>/dev/null) | head -n 300 | $HOME/.local/bin/mkthumbs | tee \"$HOME/.cache/quickshell/theme-walls.cache\""]
-        stdout: StdioCollector {
-            waitForEnd: true
-            onStreamFinished: root.parseList(text)
         }
     }
 
@@ -404,11 +413,11 @@ PanelWindow {
 
         ParallelAnimation {
             id: openAnim
-            NumberAnimation { target: pop; property: "opacity"; from: 0; to: 1; duration: 300; easing.type: Easing.Bezier; easing.bezierCurve: Bloom.out }
+            NumberAnimation { target: pop; property: "opacity"; from: 0; to: 1; duration: 220; easing.type: Easing.Bezier; easing.bezierCurve: Bloom.out }
         }
         ParallelAnimation {
             id: closeAnim
-            NumberAnimation { target: pop; property: "opacity"; to: 0; duration: 340; easing.type: Easing.Bezier; easing.bezierCurve: Bloom.out }
+            NumberAnimation { target: pop; property: "opacity"; to: 0; duration: 260; easing.type: Easing.Bezier; easing.bezierCurve: Bloom.out }
         }
 
         // backdrop
@@ -437,7 +446,7 @@ PanelWindow {
 
         // speed streaks (visible while the blades move)
         Repeater {
-            model: 90
+            model: 48
             Rectangle {
                 z: 2
                 readonly property real ql: 0.3 + 0.7 * root.rnd(index, 2)
@@ -470,7 +479,7 @@ PanelWindow {
                 glowRadius: 80
                 spread: 0.12
                 cornerRadius: 0
-                cached: false
+                cached: true
             }
         }
 
@@ -535,63 +544,66 @@ PanelWindow {
                     z: chosen ? 3 : 1
                     visible: n > 0 && ad < 5.2
 
+                    // Parallelogram mask + desaturation share one MultiEffect
+                    // pass (was two stacked offscreen layers per blade).
                     Item {
+                        id: bladeMask
+                        width: blade.totalW
+                        height: blade.bh
+                        visible: false
+                        layer.enabled: true
+                        Shape {
+                            anchors.fill: parent
+                            ShapePath {
+                                fillColor: "#ffffff"
+                                strokeColor: "transparent"
+                                startX: blade.skew >= 0 ? blade.sk : 0
+                                startY: 0
+                                PathLine { x: blade.skew >= 0 ? blade.totalW : blade.rawW; y: 0 }
+                                PathLine { x: blade.skew >= 0 ? blade.rawW : blade.totalW; y: blade.bh }
+                                PathLine { x: blade.skew >= 0 ? 0 : blade.sk; y: blade.bh }
+                                PathLine { x: blade.skew >= 0 ? blade.sk : 0; y: 0 }
+                            }
+                        }
+                    }
+
+                    Item {
+                        id: content
                         anchors.fill: parent
                         layer.enabled: true
                         layer.smooth: true
-                        layer.mipmap: true
-                        layer.effect: OpacityMask {
-                            maskSource: Shape {
-                                width: blade.totalW
-                                height: blade.bh
-                                ShapePath {
-                                    fillColor: "#ffffff"
-                                    strokeColor: "transparent"
-                                    startX: blade.skew >= 0 ? blade.sk : 0
-                                    startY: 0
-                                    PathLine { x: blade.skew >= 0 ? blade.totalW : blade.rawW; y: 0 }
-                                    PathLine { x: blade.skew >= 0 ? blade.rawW : blade.totalW; y: blade.bh }
-                                    PathLine { x: blade.skew >= 0 ? 0 : blade.sk; y: blade.bh }
-                                    PathLine { x: blade.skew >= 0 ? blade.sk : 0; y: 0 }
-                                }
-                            }
+                        layer.effect: MultiEffect {
+                            saturation: blade.sat - 1
+                            maskEnabled: true
+                            maskSource: bladeMask
                         }
 
-                        Item {
-                            id: content
+                        Image {
+                            width: parent.width
+                            height: parent.height
+                            x: blade.imgShift
+                            y: 0
+                            source: model.imgSrc
+                            sourceSize: Qt.size(1280, 720)
+                            fillMode: Image.PreserveAspectCrop
+                            asynchronous: true
+                            cache: true
+                            smooth: true
+                            scale: blade.imgScale
+                            transformOrigin: Item.Center
+                        }
+                        Rectangle {
                             anchors.fill: parent
-                            layer.enabled: blade.eOpen < 0.999
-                            layer.smooth: true
-                            layer.effect: Desaturate { desaturation: 1 - blade.sat }
-
-                            Image {
-                                width: parent.width
-                                height: parent.height
-                                x: blade.imgShift
-                                y: 0
-                                source: model.imgSrc
-                                sourceSize: Qt.size(1464, 824)
-                                fillMode: Image.PreserveAspectCrop
-                                asynchronous: true
-                                cache: true
-                                smooth: true
-                                mipmap: true
-                                scale: blade.imgScale
-                                transformOrigin: Item.Center
-                            }
-                            Rectangle {
-                                anchors.fill: parent
-                                color: "black"
-                                opacity: 1 - blade.bright
-                            }
-                            Rectangle {
-                                visible: blade.wi === root.appliedIdx && root.flood === 0
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.bottom: parent.bottom
-                                height: 6
-                                color: colors.foreground
-                            }
+                            color: "black"
+                            opacity: 1 - blade.bright
+                        }
+                        Rectangle {
+                            visible: blade.wi === root.appliedIdx && root.flood === 0
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            height: 6
+                            color: colors.foreground
                         }
                     }
                 }

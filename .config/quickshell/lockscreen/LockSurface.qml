@@ -212,7 +212,7 @@ Item {
     component Label: Text {
         color: root.ivory
         font.family: "Azeret Mono"
-        font.weight: Font.Light
+        font.weight: Font.Bold
         font.pixelSize: 18
         textFormat: Text.PlainText
     }

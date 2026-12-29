@@ -172,6 +172,7 @@ PanelWindow {
                 color: Qt.rgba(1, 1, 1, 0.65)
                 font.family: colors.fontSans
                 font.pixelSize: 10
+                font.weight: Font.Bold
                 elide: Text.ElideRight
             }
             Rectangle {

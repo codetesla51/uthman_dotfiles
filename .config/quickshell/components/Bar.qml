@@ -83,7 +83,15 @@ PanelWindow {
 
     // ThemePanel (361 lines) — `theme` bind
     ThemePanel { id: themePanel; colors: palette }
-    IpcHandler { target: "theme"; function toggle(): void { themePanel.open = !themePanel.open } }
+    IpcHandler {
+        target: "theme"
+        function toggle(): void { themePanel.open = !themePanel.open }
+        function next(): void { themePanel.spin(1) }
+        function prev(): void { themePanel.spin(-1) }
+        function go(i: int): void { themePanel.go(i) }
+        function apply(): void { themePanel.applySelected() }
+        function close(): void { themePanel.open = false }
+    }
 
     // FastFetchWindow (191 lines) — `fastfetch` bind
     FastFetchWindow { id: fetchPanel; colors: palette }

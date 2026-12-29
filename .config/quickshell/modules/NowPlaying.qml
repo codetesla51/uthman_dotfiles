@@ -141,7 +141,7 @@ Item {
             color: colors.alpha(colors.surface, 0.5)
             border.width: 1
             border.color: colors.alpha(colors.outline, 0.15)
-            Text { anchors.centerIn: parent; text: ""; color: colors.primary; font.family: colors.fontSans; font.pixelSize: 11 }
+            Text { anchors.centerIn: parent; text: ""; color: colors.primary; font.family: colors.fontSans; font.weight: Font.Bold; font.pixelSize: 11 }
         }
 
         // -- title over artist, two tight lines --
@@ -168,7 +168,7 @@ Item {
                 color: colors.alpha(colors.foreground, 0.55)
                 font.family: colors.fontSans
                 font.pixelSize: 8
-                font.weight: Font.Medium
+                font.weight: Font.Bold
                 elide: Text.ElideRight
                 Layout.maximumWidth: 118
             }
@@ -212,7 +212,7 @@ Item {
                 color: (prevMa.containsMouse && prevBtn.fresh) ? colors.alpha(colors.primary, 0.15) : "transparent"
                 scale: (prevMa.containsMouse && prevBtn.fresh) ? 1.12 : 1
                 Behavior on scale { NumberAnimation { duration: Bloom.fast; easing.type: Easing.Bezier; easing.bezierCurve: Bloom.move } }
-                Text { anchors.centerIn: parent; text: "󰒮"; color: colors.foreground; font.family: colors.fontSans; font.pixelSize: 10 }
+                Text { anchors.centerIn: parent; text: "󰒮"; color: colors.foreground; font.family: colors.fontSans; font.weight: Font.Bold; font.pixelSize: 10 }
                 MouseArea { id: prevMa; anchors.fill: parent; hoverEnabled: true; onContainsMouseChanged: if(!containsMouse) prevBtn.fresh = true; onClicked: { if(root.hasPlayer && root.player.canGoPrevious) root.player.previous(); prevBtn.fresh = false } }
             }
             Rectangle {
@@ -224,7 +224,7 @@ Item {
                 border.color: (playMa.containsMouse && playBtn.fresh) ? colors.primary : colors.alpha(colors.primary, 0.35)
                 scale: (playMa.containsMouse && playBtn.fresh) ? 1.1 : 1
                 Behavior on scale { NumberAnimation { duration: Bloom.fast; easing.type: Easing.Bezier; easing.bezierCurve: Bloom.move } }
-                Text { anchors.centerIn: parent; text: root.isPlaying ? "󰏤" : "󰐊"; color: (playMa.containsMouse && playBtn.fresh) ? colors.background : colors.primary; font.family: colors.fontSans; font.pixelSize: 10 }
+                Text { anchors.centerIn: parent; text: root.isPlaying ? "󰏤" : "󰐊"; color: (playMa.containsMouse && playBtn.fresh) ? colors.background : colors.primary; font.family: colors.fontSans; font.weight: Font.Bold; font.pixelSize: 10 }
                 MouseArea { id: playMa; anchors.fill: parent; hoverEnabled: true; onContainsMouseChanged: if(!containsMouse) playBtn.fresh = true; onClicked: { if(root.hasPlayer && root.player.canTogglePlaying) root.player.togglePlaying(); playBtn.fresh = false } }
             }
             Rectangle {
@@ -234,7 +234,7 @@ Item {
                 color: (nextMa.containsMouse && nextBtn.fresh) ? colors.alpha(colors.primary, 0.15) : "transparent"
                 scale: (nextMa.containsMouse && nextBtn.fresh) ? 1.12 : 1
                 Behavior on scale { NumberAnimation { duration: Bloom.fast; easing.type: Easing.Bezier; easing.bezierCurve: Bloom.move } }
-                Text { anchors.centerIn: parent; text: "󰒭"; color: colors.foreground; font.family: colors.fontSans; font.pixelSize: 10 }
+                Text { anchors.centerIn: parent; text: "󰒭"; color: colors.foreground; font.family: colors.fontSans; font.weight: Font.Bold; font.pixelSize: 10 }
                 MouseArea { id: nextMa; anchors.fill: parent; hoverEnabled: true; onContainsMouseChanged: if(!containsMouse) nextBtn.fresh = true; onClicked: { if(root.hasPlayer && root.player.canGoNext) root.player.next(); nextBtn.fresh = false } }
             }
         }

@@ -1,0 +1,84 @@
+#!/tmp/bgcut-venv/bin/python
+"""Generate ClockWall assets (config.js, cutout.png, wallpaper.png) for every wallpaper."""
+import hashlib, json, os, subprocess, sys, tempfile
+from pathlib import Path
+
+HOME = Path.home()
+WALLS = HOME / "dotfiles/wallpapers"
+ASSETS = HOME / ".local/share/clockwall"
+INDEX = ASSETS / "index.json"
+GEN = HOME / ".local/bin/clockwall-gen"
+EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+
+from PIL import Image
+from rembg import new_session, remove
+
+ASSETS.mkdir(parents=True, exist_ok=True)
+index = json.loads(INDEX.read_text()) if INDEX.exists() else {}
+session = new_session("u2netp")
+
+
+def save_index():
+    tmp = INDEX.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(index, indent=1))
+    os.replace(tmp, INDEX)
+
+
+files = sorted(p for p in WALLS.iterdir() if p.suffix.lower() in EXTS and p.is_file())
+print(f"clockwall: {len(files)} wallpapers", flush=True)
+
+for n, p in enumerate(files, 1):
+    key = hashlib.md5(str(p.resolve()).encode()).hexdigest()[:12]
+    outdir = ASSETS / key
+    if (outdir / "config.js").exists() and (outdir / "cutout.png").exists():
+        index[str(p.resolve())] = {"key": key, "dir": str(outdir), "status": "ok"}
+        continue
+    try:
+        im = Image.open(p)
+        try:
+            im.seek(0)
+        except Exception:
+            pass
+        im = im.convert("RGB")
+        w, h = im.size
+        # center-crop to 16:9, then 1920x1080
+        if w * 9 > h * 16:
+            nw = h * 16 // 9
+            im = im.crop(((w - nw) // 2, 0, (w + nw) // 2, h))
+        elif w * 9 < h * 16:
+            nh = w * 9 // 16
+            im = im.crop((0, (h - nh) // 2, w, (h + nh) // 2))
+        im = im.resize((1920, 1080), Image.LANCZOS)
+
+        cut = remove(im, session=session)
+        if cut.mode != "RGBA":
+            cut = cut.convert("RGBA")
+        # alpha at (0,0) must be 0 for the generator
+        if cut.getpixel((0, 0))[3] != 0:
+            px = cut.load()
+            for x in range(cut.width):
+                px[x, 0] = (0, 0, 0, 0)
+                px[x, cut.height - 1] = (0, 0, 0, 0)
+
+        with tempfile.TemporaryDirectory() as td:
+            wallf = Path(td) / "wall.jpg"
+            cutf = Path(td) / "cut.png"
+            im.save(wallf, "JPEG", quality=92)
+            cut.save(cutf)
+            r = subprocess.run(
+                [str(GEN), "-wall", str(wallf), "-cut", str(cutf), "-out", str(outdir), "-style", "glass"],
+                capture_output=True, text=True,
+            )
+        if r.returncode != 0:
+            raise RuntimeError((r.stderr or r.stdout).strip()[:300])
+        index[str(p.resolve())] = {"key": key, "dir": str(outdir), "status": "ok"}
+        print(f"[{n}/{len(files)}] ok {p.name}", flush=True)
+    except Exception as e:
+        index[str(p.resolve())] = {"key": key, "dir": "", "status": "error", "error": str(e)[:300]}
+        print(f"[{n}/{len(files)}] FAIL {p.name}: {e}", flush=True)
+    if n % 5 == 0 or n == len(files):
+        save_index()
+
+save_index()
+subprocess.run([str(HOME / ".local/bin/clockwall-sync")], check=False)
+print("DONE", flush=True)

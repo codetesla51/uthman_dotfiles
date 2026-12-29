@@ -1,25 +1,27 @@
 #!/bin/sh
 # mkthumbs — ensure tiny JPEG thumbnails exist for wallpaper files.
 # Reads "mtime|path" lines on stdin (or paths as args), prints
-# "mtime|path|thumb|sizeK" with thumb=$HOME/.cache/wallshelf/thumbs/<sha1>.jpg
+# "mtime|path|thumb|sizeK" with thumb=$MKTHUMBS_DIR/<sha1>-<size>.jpg
 # Skips work when the thumb is newer than the source, so repeat runs are instant.
+# MKTHUMBS_SIZE (default 720) and MKTHUMBS_DIR (default ~/.cache/wallshelf/thumbs)
+# let callers keep separate preview caches without duplicating this logic.
 set -u
-thumbdir="$HOME/.cache/wallshelf/thumbs"
+size="${MKTHUMBS_SIZE:-720}"
+thumbdir="${MKTHUMBS_DIR:-$HOME/.cache/wallshelf/thumbs}"
 mkdir -p "$thumbdir" 2>/dev/null
 gen_one() {
     mtime="$1"; p="$2"
     [ -n "$p" ] || return 0
     id=$(printf '%s' "$p" | sha1sum | cut -d' ' -f1)
-    thumb="$thumbdir/$id-720.jpg"
+    thumb="$thumbdir/$id-$size.jpg"
     if [ ! -s "$thumb" ] || [ "$p" -nt "$thumb" ]; then
-        vipsthumbnail "$p" --size 720 -o "$thumb[Q=85,strip]" >/dev/null 2>&1 || thumb=""
+        vipsthumbnail "$p" --size "$size" -o "$thumb[Q=85,strip]" >/dev/null 2>&1 || thumb=""
     fi
+    sizek=$(($(stat -Lc '%s' "$p" 2>/dev/null || echo 0) / 1024))
     if [ -n "$thumb" ] && [ -s "$thumb" ]; then
-        size=$(($(stat -c '%s' "$p" 2>/dev/null || echo 0) / 1024))
-        printf '%s|%s|%s|%s\n' "$mtime" "$p" "$thumb" "$size"
+        printf '%s|%s|%s|%s\n' "$mtime" "$p" "$thumb" "$sizek"
     else
-        size=$(($(stat -c '%s' "$p" 2>/dev/null || echo 0) / 1024))
-        printf '%s|%s||%s\n' "$mtime" "$p" "$size"
+        printf '%s|%s||%s\n' "$mtime" "$p" "$sizek"
     fi
 }
 if [ "$#" -gt 0 ]; then

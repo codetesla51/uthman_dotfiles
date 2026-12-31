@@ -1,0 +1,105 @@
+<!doctype html><meta charset="utf-8"><title>fp greeter</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+@font-face{font-family:G;src:url(font.woff2);font-weight:1 1000}
+@font-face{font-family:C1;src:url(c1.woff2)}@font-face{font-family:C2;src:url(c2.woff2)}@font-face{font-family:C3;src:url(c3.woff2)}
+*{margin:0;padding:0}
+body{background:#000;height:100vh;overflow:hidden}
+svg{display:block;width:100%;height:100%;font-family:G,sans-serif;fill:#e6e6e6;-webkit-user-select:none;user-select:none}
+#wall{animation:on 1.4s cubic-bezier(.6,0,.2,1) both;-webkit-mask:radial-gradient(circle at 55.6% 49.4%,#000 var(--r),transparent calc(var(--r) + 8%));mask:radial-gradient(circle at 55.6% 49.4%,#000 var(--r),transparent calc(var(--r) + 8%))}
+@property --r{syntax:'<percentage>';inherits:false;initial-value:100%}
+@keyframes on{from{--r:0%}to{--r:100%}}
+.turn{transform-origin:960px 533px;transition:transform .5s cubic-bezier(.3,1.6,.5,1)}
+.no #bg{stroke:#e5322d}.no #wall,.no .ui{animation:sh .4s}.no #time{fill:#e5322d}
+.ui{animation:fade .6s .9s both}@keyframes fade{from{opacity:0}}
+[role=button]{cursor:pointer;outline:0}
+.lbl{font-size:19px;letter-spacing:4px;fill:#777;transition:fill .25s}
+[role=button]:hover .lbl,[role=button]:focus-visible .lbl,.lbl.on{fill:#fff}
+[role=button]:focus-visible .lbl{text-decoration:underline}
+.pin{fill:#fff;transform-box:fill-box;transform-origin:center;transform:scale(0);transition:transform .25s cubic-bezier(.3,2,.5,1),fill .2s}
+.pin.f{transform:scale(1)}
+#rec{fill:#e5322d;transform-origin:842px 697px;transform:scale(0);transition:transform .35s cubic-bezier(.3,1.5,.5,1)}
+.typing #rec{transform:scale(1)}
+.no .pin{fill:#e5322d}.no #msg{fill:#e5322d}@keyframes sh{20%,60%{translate:-18px}40%,80%{translate:18px}}
+#flash{fill:#fff;opacity:0;pointer-events:none}
+#end{opacity:0;transition:opacity .7s;pointer-events:none}.done #end{opacity:1}
+input{position:absolute;opacity:0;left:0;top:0;width:1px}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@font-face{font-family:M;src:url(michroma.woff2)}
+.lbl{font-family:M,sans-serif}
+#ses rect,.pw circle{fill:transparent;stroke:#4a4a4a;stroke-width:1.5;transition:fill .25s,stroke .25s}
+#ses text{font-size:13px;letter-spacing:2px;fill:#ddd}
+#ses path,.pw path{fill:none;stroke:#bbb;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;transition:stroke .25s}
+#ses:hover rect,#ses:focus-visible rect{stroke:#fff}
+#ses:hover path,#ses:focus-visible path{stroke:#fff}
+.pw .lbl{font-size:12px;letter-spacing:3px;fill:#999}
+.pw:hover circle,.pw:focus-visible circle{fill:#fff;stroke:#fff}
+.pw:hover path,.pw:focus-visible path{stroke:#000}
+.pw[data-n="power off"]:hover circle,.pw[data-n="power off"]:focus-visible circle{fill:#e5322d;stroke:#e5322d}
+.pw[data-n="power off"]:hover path,.pw[data-n="power off"]:focus-visible path{stroke:#fff}
+</style>
+<svg id="s" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet">
+<image id="wall" href="cam.png" width="1920" height="1080"/>
+<g class="ui">
+ <g text-anchor="middle">
+  <text id="date" x="1067" y="491" font-size="16" letter-spacing="3" fill="#888"></text>
+  <text id="time" x="1067" y="570"></text>
+  <rect id="face" role="button" tabindex="0" aria-label="Change clock font" x="932" y="436" width="270" height="196" fill="transparent"/>
+    <text id="msg" class="lbl" x="960" y="858">ENTER PASSWORD</text>
+  <text x="960" y="894" font-size="14" letter-spacing="3" fill="#555">PREVIEW PASSWORD: 1234</text>
+ </g>
+ <g id="pins"></g>
+ <circle id="rec" cx="842" cy="697" r="34"/>
+ <circle id="go" role="button" tabindex="0" aria-label="Log in" cx="842" cy="697" r="44" fill="transparent"/>
+ <g id="ses" role="button" tabindex="0" aria-label="Change session"><rect x="592" y="494" width="200" height="40" rx="20"/><text class="lbl" x="692" y="519" text-anchor="middle">HYPRLAND</text><path d="M614 508l-6 6 6 6M770 508l6 6-6 6"/></g>
+ <g id="power" text-anchor="middle">
+  <g class="pw" role="button" tabindex="0" data-n="sleep"><circle cx="800" cy="958" r="28"/><path transform="translate(800 958)" d="M6 -11A12 12 0 1 0 11 7A10 10 0 0 1 6 -11Z"/><text class="lbl" x="800" y="1020">SLEEP</text></g>
+  <g class="pw" role="button" tabindex="0" data-n="restart"><circle cx="960" cy="958" r="28"/><path transform="translate(960 958)" d="M10 -5A11 11 0 1 0 11 3M11 -11V-4H4"/><text class="lbl" x="960" y="1020">RESTART</text></g>
+  <g class="pw" role="button" tabindex="0" data-n="power off"><circle cx="1120" cy="958" r="28"/><path transform="translate(1120 958)" d="M-7 -7A11 11 0 1 0 7 -7M0 -13V-1"/><text class="lbl" x="1120" y="1020">POWER OFF</text></g>
+ </g>
+</g>
+<path id="iris" fill="#050505" fill-rule="evenodd" stroke="#e6e6e6" stroke-width="1.6"/>
+<rect id="flash" width="1920" height="1080"/>
+<rect id="end" width="1920" height="1080" fill="#000"/>
+</svg>
+<input id="p" type="password" autocomplete="off" aria-label="Password">
+<script>
+const $=i=>document.getElementById(i),s=$('s'),p=$('p'),NS='http://www.w3.org/2000/svg';
+const pins=[[994,398],[1009,391],[1025,385.5],[1042,382],[1058,380.3],[1075,380.3],[1092,382],[1108,385.5],[1125,391],[1140,398]].map(([x,y])=>{const c=document.createElementNS(NS,'circle');c.setAttribute('cx',x);c.setAttribute('cy',y);c.setAttribute('r',5);c.classList.add('pin');$('pins').append(c);return c});
+let busy=false,fails=0;const DEMO='1234';
+function clock(){const d=new Date(),z=x=>String(x).padStart(2,'0');$('time').textContent=z(d.getHours())+':'+z(d.getMinutes());$('date').textContent=d.toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'}).replace(',','').toUpperCase()}
+clock();setInterval(clock,1000);
+function draw(){const n=p.value.length;
+ // past ten characters the row starts emptying again, so it never looks stuck
+ const on=n<=10?n:n%20,back=on>10;pins.forEach((c,i)=>c.classList.toggle('f',back?i>=on-10:i<on));
+s.classList.toggle('typing',n>0);$('msg').textContent=n?'PRESS ENTER':'ENTER PASSWORD'}
+function iris(q){ // q: 0 open, 1 shut
+ if(q<=0){$('iris').setAttribute('d','');return}
+ const cx=1067,cy=533,R=167,r=R*(1-q);let d=`M${cx-R} ${cy}a${R} ${R} 0 1 0 ${2*R} 0a${R} ${R} 0 1 0 ${-2*R} 0Z`;
+ const v=[...Array(8)].map((_,i)=>{const a=i*Math.PI/4+q*1.4;return[cx+Math.cos(a)*r,cy+Math.sin(a)*r,a]});
+ d+='M'+v.map(a=>a[0]+' '+a[1]).join('L')+'Z';
+ for(const[x,y,a] of v){const b=a+Math.acos(Math.min(1,r/R));d+=`M${x} ${y}L${cx+Math.cos(b)*R} ${cy+Math.sin(b)*R}`}
+ $('iris').setAttribute('d',d)}
+const tween=(a,b,ms)=>new Promise(res=>{const t0=performance.now();(function f(t){const k=Math.min(1,Math.max(0,(t-t0)/ms)),e=k*k*(3-2*k);iris(a+(b-a)*e);k<1?requestAnimationFrame(f):res()})(t0)});
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+function reset(){p.value='';busy=false;s.classList.remove('no','done','typing');draw()}
+async function login(){if(busy||!p.value)return;busy=true;
+ if(p.value!==DEMO){fails++;s.classList.add('no');pins.forEach(c=>c.classList.add('f'));$('msg').textContent='WRONG PASSWORD  ·  ATTEMPT '+fails;
+  await wait(1100);p.value='';busy=false;s.classList.remove('no','typing');draw();$('msg').textContent='TRY AGAIN';return}
+ fails=0;
+ $('msg').textContent='';await tween(0,1,260);
+ $('flash').animate([{opacity:0},{opacity:.85},{opacity:0}],{duration:220});
+ await wait(120);await tween(1,0,380);s.classList.add('done');await wait(1900);reset()}
+p.addEventListener('input',()=>{if(!busy){s.classList.remove('no');draw()}});
+addEventListener('keydown',e=>{const b=e.target.closest&&e.target.closest('[role=button]');
+ if(b&&(e.key==='Enter'||e.key===' ')){e.preventDefault();b.dispatchEvent(new MouseEvent('click',{bubbles:true}));return}
+ if(e.key==='Tab')return;p.focus();if(e.key==='Enter')login();if(e.key==='Escape'&&!busy)reset()});
+addEventListener('click',e=>{if(!e.target.closest('[role=button]'))p.focus()});p.focus();
+$('go').onclick=login;
+const faces=[['C1',76,0],['C2',52,0],['C3',88,2]];let f=1;
+function face(){const[n,z,l]=faces[f]||faces[1],t=$('time');t.style.fontFamily=n;t.style.fontSize=z+'px';t.style.letterSpacing=l+'px'}
+try{const k=localStorage.f;if(k)f=+k%3}catch{}face();
+$('face').onclick=()=>{f=(f+1)%3;face();try{localStorage.f=f}catch{}p.focus()};
+$('ses').onclick=()=>{const t=$('ses').querySelector('text');t.textContent=t.textContent==='NIRI'?'HYPRLAND':'NIRI';p.focus()};
+document.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>{$('msg').textContent=b.dataset.n.toUpperCase()+' (PREVIEW ONLY)'});
+</script>

@@ -94,7 +94,7 @@ PanelWindow {
                 Repeater {
                     model: [
                         { label: "Lock",        icon: "",  cmd: "quickshell -p ~/.config/quickshell ipc call lockscreen lock" },
-                        { label: "Logout",      icon: "",  cmd: "hyprctl dispatch exit" },
+                        { label: "Logout",      icon: "",  cmd: "uwsm stop" },
                         { label: "Suspend",     icon: "",  cmd: "systemctl suspend" },
                         { label: "Reboot",      icon: "",  cmd: "systemctl reboot" },
                         { label: "Shutdown",    icon: "",  cmd: "systemctl poweroff" }

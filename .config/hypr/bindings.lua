@@ -153,7 +153,7 @@ hl.bind("SUPER + R", hl.dsp.exec_cmd("uwsm-app -- record"), { description = "Scr
 hl.unbind("SUPER + ESCAPE")
 hl.unbind("SUPER + Escape")
 hl.unbind("XF86PowerOff")
-hl.bind("SUPER + Escape", hl.dsp.exec_cmd(qs("power toggle")))
+hl.bind("SUPER + ESCAPE", hl.dsp.exec_cmd(qs("power toggle")))
 
 -- ── Power — shutdown (SUPER+SHIFT+Q) ──────────────────────────────────────
 -- Reboot bind removed: too easy to fat-finger. Use the power menu.

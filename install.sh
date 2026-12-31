@@ -185,19 +185,27 @@ else
     sudo cp "$DOTFILES_DIR/assets/fonts/Iceland-Regular.ttf" /usr/share/fonts/TTF/ && sudo fc-cache -f && success "Iceland installed" || warn "Iceland install failed"
 fi
 
-# SDDM theme (source of truth: sddm/elarun-custom/; Palette.qml refreshes
-# on every matugen run via the [templates.sddm] template).
-if [ -d /usr/share/sddm/themes/elarun-custom ]; then
-    success "SDDM theme already installed"
+# Greetd + Quickshell fp greeter (source of truth: .config/quickshell/fp-greeter/
+# and greetd/). SDDM is replaced: greetd runs a minimal Hyprland session (Lua
+# config, Hyprland 0.57 ignores .conf syntax when hyprland.lua is used) that
+# execs `qs -p /etc/greetd/fp-greeter`.
+# Always sync: the greeter files are copies in /etc (the greeter user cannot
+# read $HOME), so an existence check would silently leave stale copies behind
+# whenever the source changes.
+info "Syncing greetd + fp greeter (sudo)..."
+sudo pacman -S --needed --noconfirm greetd && \
+    sudo mkdir -p /etc/greetd/fp-greeter && \
+    sudo cp -r "$DOTFILES_DIR/.config/quickshell/fp-greeter/." /etc/greetd/fp-greeter/ && \
+    sudo chmod -R a+rX /etc/greetd/fp-greeter && \
+    sudo install -m 644 "$DOTFILES_DIR/greetd/hyprland.conf" /etc/greetd/hyprland.conf && \
+    sudo install -m 644 "$DOTFILES_DIR/greetd/config.toml" /etc/greetd/config.toml && \
+    success "fp greeter synced" || warn "fp greeter sync failed"
+if systemctl is-enabled --quiet greetd && ! systemctl is-enabled --quiet sddm 2>/dev/null; then
+    success "greetd is the display manager"
 else
-    info "Installing elarun-custom SDDM theme (sudo)..."
-    sudo cp -r "$DOTFILES_DIR/sddm/elarun-custom" /usr/share/sddm/themes/ && sudo chown -R "$USER:$USER" /usr/share/sddm/themes/elarun-custom && success "SDDM theme installed" || warn "SDDM install failed"
-fi
-if grep -q "Current=elarun-custom" /etc/sddm.conf.d/10-theme.conf 2>/dev/null; then
-    success "SDDM already points at elarun-custom"
-else
-    info "Pointing SDDM at elarun-custom (sudo)..."
-    sudo mkdir -p /etc/sddm.conf.d && printf '[Theme]\nCurrent=elarun-custom\n' | sudo tee /etc/sddm.conf.d/10-theme.conf >/dev/null && success "SDDM configured" || warn "SDDM config failed"
+    info "Switching display manager to greetd (sudo)..."
+    sudo systemctl disable --now sddm.service 2>/dev/null || true
+    sudo systemctl enable greetd.service && success "greetd enabled" || warn "greetd enable failed"
 fi
 
 # fastfetch art (absolute path referenced by fastfetch config + quickshell)
